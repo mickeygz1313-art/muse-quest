@@ -192,8 +192,7 @@ Email [sudsy@muse.ai](mailto:sudsy@muse.ai) for any of these:
   line **Muse Quest feature request** and describe what you'd
   like it to do.
 
-Support is best-effort and that inbox is not monitored promptly,
-so a reply may take a while.
+That inbox is checked daily.
 
 ## License
 
