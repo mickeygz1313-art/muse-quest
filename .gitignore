@@ -1,0 +1,30 @@
+# Signing — never commit keys or passwords
+signing/
+*.keystore
+*.jks
+*.p12
+*.pem
+keystore.properties
+local.properties
+
+# Build output
+build/
+out/
+.gradle/
+*.apk
+*.aab
+*.idsig
+
+# Toolchain / SDK (installed locally, not source)
+toolchain/
+sdk/
+
+# Wake-word model archives (redistribution not verified — fetch separately)
+assets/*.zip
+*.zip
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
