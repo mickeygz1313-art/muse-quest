@@ -2,7 +2,6 @@ package io.github.mickeygz1313.musequest;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
@@ -94,13 +93,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private static final int REQ_NOTIFICATIONS = 1006;
     private static final String PERM_HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA";
 
-    // V5 beta3 design system (dark liquid
+    // V5 beta3 design system (Mickey picked Muds' style 1, dark liquid
     // glass, with edits): plain dark black background -- no AI backdrop,
     // no avatar photo -- with polished translucent glass panels, soft
     // top highlights, bright rims and rounded controls floating over
     // the black. Caption pill stays near-opaque light glass for
     // contrast; primary Call/Hang up stays large and saturated.
-    private static final int BG = Color.BLACK;
+    private static int BG = Color.BLACK;
+    private static boolean LIGHT_MODE = false;
     private static final int BG_PANEL = Color.BLACK;
     // Beta9 accent picker: surfaces/stroke are set from the saved
     // accent in onCreate before any UI is built; background stays
@@ -112,11 +112,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private static final String[] ACCENT_NAMES =
             {"Blue", "Purple", "Green", "Orange", "Pink"};
     private static final int GREEN = Color.rgb(0x22, 0xC5, 0x8D);
-    private static final int BAR = Color.argb(205, 0x13, 0x20, 0x30);
+    private static int BAR = Color.argb(205, 0x13, 0x20, 0x30);
     private static final int RED = Color.rgb(0xE5, 0x48, 0x4D);
     private static final int PINK = Color.rgb(0x7D, 0xD3, 0xFC);
-    private static final int FG = Color.rgb(0xF8, 0xFA, 0xFC);
-    private static final int MUTED = Color.rgb(0xA8, 0xB3, 0xC2);
+    private static int FG = Color.rgb(0xF8, 0xFA, 0xFC);
+    private static int MUTED = Color.rgb(0xA8, 0xB3, 0xC2);
 
     private WebView web;
     private ProgressBar progress;
@@ -152,13 +152,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private TextView panelCaptionSpeaker;
     private LinearLayout compactCaptionCard;
     private LinearLayout panelCaptionCard;
-    // Beta7: expanded chat-view caption dock, off by default.
+    // Beta7: expanded chat-view caption dock, off by default (Mickey).
     private boolean captionsInChatView = false;
     // Beta9 caption history (session only; clears on restart).
     private final java.util.List<String> captionHistory =
             new java.util.ArrayList<>();
     // Beta9 quick prompts (editable in Settings).
     private final java.util.List<Button> quickPromptButtons =
+            new java.util.ArrayList<>();
+    private final java.util.List<LinearLayout> quickPromptRows =
             new java.util.ArrayList<>();
     private static final String[] QUICK_DEFAULTS = {
             "What's on my calendar today?",
@@ -186,14 +188,32 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private boolean dictating = false;
     private Runnable callPoll;
     private Button btnCopy, btnInsert, btnCancelSend;
-    private CheckBox autoSendBox;
+    private Button btnAutoSendPanel, btnAutoSendCompact;
+    // Beta13 resize: refs for collapsing/shrinking secondary UI.
+    private LinearLayout compactStage, expandedBar, compactHeader;
+    private Button btnReload, btnDictatePanel, btnCameraPanel;
+    private final java.util.List<TextView> titleViews = new java.util.ArrayList<>();
+    private final java.util.List<TextView> versionViews = new java.util.ArrayList<>();
+    private final java.util.List<Button> headerToolButtons = new java.util.ArrayList<>();
+    // Beta16: top-bar buttons equal-sized, a little larger (Beta15 hug was
+    // buttons had way too much space on the sides of the word).
+    private LinearLayout expandedTitleBox, compactTitleBox;
+    private final java.util.List<View> expandedHeaderViews = new java.util.ArrayList<>();
+    private final java.util.List<View> compactHeaderViews = new java.util.ArrayList<>();
+    private final java.util.Map<View, Float> headerWeights =
+            new java.util.IdentityHashMap<>();
+    private int lastResponsiveW = -1, lastResponsiveH = -1;
     private ValueCallback<Uri[]> fileCallback;
     private PermissionRequest pendingAudio;
     private VoiceEngine voice;
     private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String pendingText = "";
-    private boolean fairyMode = true; // true = hada minimalista (arranque)
+    private boolean fairyMode = true;
+    private TextView clockBatteryCompact, clockBatteryPanel;
+    private int reconnectAttempts = 0;
+    private boolean testingWake = false;
+    private TextView wakeTestHeard; // true = hada minimalista (arranque)
     // Modo cámara v3.2: retícula + clip, sin avatar, permanece tras responder
     private boolean cameraMode = false;
     private boolean clipRecording = false;
@@ -227,45 +247,85 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         prefs = getSharedPreferences("musse", MODE_PRIVATE);
-        applyAccentPalette(prefs.getString("accent", "Blue"));
-        fairyMode = true; // arranque siempre en hada minimalista, sin ventana de chat
+        applyTheme(prefs.getString("accent", "Blue"),
+                "Light".equals(prefs.getString("appearance", "Dark")));
+        // Beta14 resize fix: remember compact/expanded only.
+        // Beta11 also restored the last panel size as an EXACT
+        // WindowManager width/height in pixels. That pins the
+        // activity window to the old size, so when Mickey drags
+        // the Horizon panel smaller the window stays big and the
+        // right/bottom are clipped ("that part doesn't exist") --
+        // and the root layout never changes size, so the Beta13
+        // responsive pass never even runs. Horizon owns panel
+        // geometry: window must be MATCH_PARENT and follow it.
+        fairyMode = prefs.getBoolean("panelCompact", true);
+        prefs.edit().remove("panelW").remove("panelH").apply();
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+        lp.height = WindowManager.LayoutParams.MATCH_PARENT;
+        getWindow().setAttributes(lp);
         voice = new VoiceEngine(this, this);
 
         FrameLayout root = new FrameLayout(this);
         root.setBackground(glassBackdrop());
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            int w = r - l, h = b - t;
+            // Beta14: do NOT persist/re-apply panel size (see above).
+            // Beta13: Horizon panel resize does not reliably change
+            // Configuration, so adapt from the ACTUAL laid-out size.
+            float dens = getResources().getDisplayMetrics().density;
+            if (w > 0 && h > 0) applyResponsiveLayout(
+                    Math.round(w / dens), Math.round(h / dens));
+        });
         panelLayer = new LinearLayout(this);
         panelLayer.setOrientation(LinearLayout.VERTICAL);
         panelLayer.setBackground(glassBackdrop());
 
         // --- V5 expanded header: identity + live state + navigation ---
         LinearLayout bar = new LinearLayout(this);
+        expandedBar = bar;
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackground(rounded(BAR, 0, 0));
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(16), dp(10), dp(12), dp(10));
+        bar.setPadding(dp(10), dp(8), dp(8), dp(8));
 
         LinearLayout titleBox = new LinearLayout(this);
+        expandedTitleBox = titleBox;
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Muse Quest");
+        title.setText("Muse Quest 1.0");
         title.setTextColor(FG);
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest V5 beta10");
+        beta.setText("Muse Quest 1.0");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
-        titleBox.addView(beta);
+        beta.setSingleLine(true);
+        beta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        versionViews.add(beta);
+        beta.setVisibility(View.GONE); // title already carries full version (Mickey)
+        TextView clockBattery = new TextView(this);
+        clockBattery.setTextColor(MUTED);
+        clockBattery.setTextSize(13);
+        clockBattery.setSingleLine(true);
+        clockBattery.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleBox.addView(clockBattery);
+        if (clockBatteryPanel == null) clockBatteryPanel = clockBattery;
+        else clockBatteryCompact = clockBattery;
         bar.addView(titleBox, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f));
 
         LinearLayout statusPill = new LinearLayout(this);
         panelStatusPill = statusPill;
         statusPill.setOrientation(LinearLayout.HORIZONTAL);
         statusPill.setGravity(Gravity.CENTER_VERTICAL);
-        statusPill.setPadding(dp(12), dp(8), dp(12), dp(8));
-        statusPill.setBackground(rounded(SURFACE_2, 26, STROKE));
+        statusPill.setPadding(dp(8), dp(8), dp(8), dp(8));
+        statusPill.setBackground(rounded(SURFACE_2, 28, STROKE));
         panelStatusDot = new TextView(this);
         panelStatusDot.setText("●");
         panelStatusDot.setTextColor(MUTED);
@@ -278,8 +338,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         panelStatus.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         statusPill.addView(panelStatus);
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
-        pillLp.rightMargin = dp(8);
+                0, dp(40), 0.55f);
+        pillLp.rightMargin = dp(4);
         bar.addView(statusPill, pillLp);
 
         // Small Wake glass button up top.
@@ -287,29 +347,37 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         btnWake.setContentDescription("Toggle listening for Hey, " + museName());
         btnWake.setTextSize(14);
         LinearLayout.LayoutParams wakeLp =
-                new LinearLayout.LayoutParams(dp(108), dp(48));
-        wakeLp.rightMargin = dp(8);
+                new LinearLayout.LayoutParams(0, dp(40), 0.95f);
+        wakeLp.rightMargin = dp(4);
         bar.addView(btnWake, wakeLp);
 
-        // Beta9: small Mute glass button up top (header).
-        btnMute = modeButton("Mute", v -> toggleMute());
-        btnMute.setContentDescription("Mute microphone in call");
-        btnMute.setTextSize(14);
-        LinearLayout.LayoutParams muteLp =
-                new LinearLayout.LayoutParams(dp(88), dp(48));
-        muteLp.rightMargin = dp(8);
-        bar.addView(btnMute, muteLp);
+        // Beta17 (Mickey): Mute left the top bar -- it now sits
+        // right of the giant Call/Hang up button (buildMicControls).
 
-        fairyToggle = barButton("Compact", "Back to compact Muse Quest popup",
-                v -> setFairyMode(true));
-        fairyToggle.setTextSize(15);
-        fairyToggle.setLayoutParams(new LinearLayout.LayoutParams(dp(96), dp(52)));
-        bar.addView(fairyToggle);
-        bar.addView(barButton("↻", "Reload muse.ai", v -> {
+        // Beta17 (Mickey): Compact moved out of the top menu bar
+        // down to the Dictate/Camera row (buildMicControls).
+        // Beta16 (Mickey): Auto-send/CC/Settings in top row; no Browser.
+        // buttons in this same top row, not a separate big row.
+        addHeaderToolsTo(bar, false);
+        btnReload = barButton("\u27F3", "Reload muse.ai", v -> {
             hideError();
             if (web.getUrl() == null) web.loadUrl(HOME); else web.reload();
-        }));
-        panelLayer.addView(bar, new LinearLayout.LayoutParams(
+        });
+        // Beta17 (Mickey): big, unmistakable circular-arrow glyph
+        // filling the pill (was tiny in the center at 14sp).
+        btnReload.setTextSize(30);
+        btnReload.setPadding(0, 0, 0, dp(2));
+        btnReload.setIncludeFontPadding(false);
+        btnReload.setGravity(Gravity.CENTER);
+        btnReload.setLayoutParams(new LinearLayout.LayoutParams(0, dp(40), 0.38f));
+        bar.addView(btnReload);
+        registerHeaderViews(bar, expandedTitleBox, expandedHeaderViews);
+        LinearLayout headerWrap = new LinearLayout(this);
+        headerWrap.setOrientation(LinearLayout.VERTICAL);
+        headerWrap.setBackground(rounded(BAR, 0, 0));
+        headerWrap.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        panelLayer.addView(headerWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -344,11 +412,23 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         fairyLayer = buildFairyLayer();
         root.addView(fairyLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Beta17: glass overlay (Settings/onboarding/dialogs), topmost.
+        glassOverlay = new FrameLayout(this);
+        glassOverlay.setVisibility(View.GONE);
+        root.addView(glassOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         setContentView(root);
         setupWebView();
         applyFairyMode();
         applyResponsiveLayout();
+        refreshClockBattery();
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                refreshClockBattery();
+                ui.postDelayed(this, 30000);
+            }
+        }, 30000);
 
         boolean restored = saved != null && web.restoreState(saved) != null;
         if (!restored) web.loadUrl(HOME);
@@ -378,6 +458,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         refreshVoiceButtons();
         updateMicStatus();
         subsMode = prefs.getInt("subsMode", 1) == 2 ? 2 : 1; // V5: captions on/off
+        refreshHorizonButtons(); refreshAutoSendButtons();
         // Beta7: chat-view caption dock defaults OFF; compact pill unaffected.
         captionsInChatView = prefs.getBoolean("captionsInChatView", false);
         fairy.setMode3d(true);
@@ -390,15 +471,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         // update speaks up (dialog); up-to-date, private-repo 404 and
         // network failures are silent. Nothing auto-downloads.
         ui.postDelayed(() -> {
-            if (!isFinishing()) checkForUpdates(true);
+            if (!isFinishing()
+                    && prefs.getBoolean("onboardingDone", false))
+                checkForUpdates(true);
         }, 4000);
-        // Beta8: first launch (including upgrade from beta7, where the
-        // name was never set) asks for the Muse's name once.
-        if (!MuseName.isSet(this)) {
-            ui.postDelayed(() -> {
-                if (!isFinishing()) showMuseNameDialog(true);
-            }, 600);
-        }
+        // Beta17: polished onboarding, fresh installs only.
+        // Upgraders (name already set) are marked done silently.
+        maybeShowOnboarding();
     }
 
     // ------------------------------------------------------------ zona hada
@@ -410,46 +489,112 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         wrap.setBackground(rounded(BAR, 0, 0));
         wrap.setPadding(dp(12), dp(8), dp(12), dp(10));
 
+        // Beta16 (Mickey): one big Start call/Hang up button on the
+        // top row; Dictate/Camera equal-sized on the bottom row.
+        btnOpen = modeButton("Call", v -> toggleCall());
+        btnOpen.setContentDescription("Call or hang up the voice call");
+        btnOpen.setTextSize(21); // Beta17 (Mickey): larger-button text bigger
+        // Beta17 (Mickey): browser view -- Mute immediately right
+        // of the giant Call/Hang up button, ~1/8 of the row
+        // (weights 7:1), full call-button height so it stays
+        // pressable. Red when muted, regular color when live
+        // (refreshVoiceButtons, synced with real mic state).
+        LinearLayout callRow = new LinearLayout(this);
+        callRow.setOrientation(LinearLayout.HORIZONTAL);
+        callRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(
+                0, dp(60), 7f);
+        callLp.setMargins(dp(4), 0, dp(4), dp(4));
+        callRow.addView(btnOpen, callLp);
+        btnMute = modeButton("Mute", v -> toggleMute());
+        btnMute.setContentDescription("Mute microphone in call");
+        btnMute.setTextSize(13);
+        btnMute.setPadding(dp(2), dp(2), dp(2), dp(2));
+        LinearLayout.LayoutParams muteLp = new LinearLayout.LayoutParams(
+                0, dp(60), 1f);
+        muteLp.setMargins(0, 0, dp(4), dp(4));
+        callRow.addView(btnMute, muteLp);
+        wrap.addView(callRow);
         LinearLayout modes = new LinearLayout(this);
         modes.setOrientation(LinearLayout.HORIZONTAL);
         modes.setGravity(Gravity.CENTER);
-        btnOpen = modeButton("Call", v -> toggleCall());
-        btnOpen.setContentDescription("Call or hang up the voice call");
         Button dictate = modeButton("Dictate", v -> toggleDictation());
+        btnDictatePanel = dictate;
         dictate.setContentDescription("Dictate a text message");
+        dictate.setTextSize(18);
         Button camera = modeButton("Camera", v -> captureAndAsk());
+        btnCameraPanel = camera;
         camera.setContentDescription("Ask about what the Quest cameras see");
-        LinearLayout.LayoutParams callLp =
-                new LinearLayout.LayoutParams(0, dp(60), 1.45f);
-        callLp.setMargins(dp(4), 0, dp(4), 0);
-        modes.addView(btnOpen, callLp);
-        addWeighted(modes, dictate); addWeighted(modes, camera);
+        camera.setTextSize(18);
+        // Beta17 (Mickey): Compact lives here, next to Dictate and
+        // Camera in the middle row, not up in the top menu bar.
+        // (Compact view's counterpart, Chat, is already in its
+        // Dictate/Camera bottom row.)
+        fairyToggle = modeButton("Compact", v -> setFairyMode(true));
+        fairyToggle.setContentDescription(
+                "Back to compact Muse Quest popup");
+        fairyToggle.setTextSize(18);
+        // Beta17 (Mickey confirmed): Compact BETWEEN Dictate and
+        // Camera, all three equal size.
+        addWeighted(modes, dictate); addWeighted(modes, fairyToggle);
+        addWeighted(modes, camera);
         wrap.addView(modes);
 
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        row2.setGravity(Gravity.CENTER_VERTICAL);
-        row2.setPadding(dp(4), dp(6), dp(4), 0);
-        btnSubsPanel = modeButton("CC On", v -> cycleSubs());
-        btnSubsPanel.setContentDescription("Toggle captions pulled from the web app");
-        row2.addView(btnSubsPanel, new LinearLayout.LayoutParams(dp(112), dp(52)));
-        autoSendBox = new CheckBox(this);
-        autoSendBox.setText("Auto-send dictation after 2 seconds");
-        autoSendBox.setTextColor(FG);
-        autoSendBox.setTextSize(15);
-        autoSendBox.setChecked(prefs.getBoolean("autoSend", true));
-        autoSendBox.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean("autoSend", checked).apply());
-        row2.addView(autoSendBox, new LinearLayout.LayoutParams(0, dp(52), 1f));
-        Button updates = modeButton("Settings", v -> showSettingsMenu());
-        updates.setContentDescription("Open settings, including Check for updates");
-        row2.addView(updates, new LinearLayout.LayoutParams(dp(104), dp(52)));
-        Button browser = modeButton("Browser", v -> openInBrowser());
-        browser.setContentDescription("Open muse.ai in the Quest browser");
-        row2.addView(browser, new LinearLayout.LayoutParams(dp(104), dp(52)));
-        wrap.addView(row2);
         wrap.addView(buildQuickPromptRow());
         return wrap;
+    }
+
+
+    /** Beta12 (Mickey): auto-send is a small header toggle button
+     *  like Wake/Mute, not a checkbox under the call controls. */
+    private boolean autoSendEnabled() {
+        return prefs.getBoolean("autoSend", true);
+    }
+    private void toggleAutoSend() {
+        boolean next = !autoSendEnabled();
+        prefs.edit().putBoolean("autoSend", next).apply();
+        refreshAutoSendButtons();
+        showBubble("Auto-send dictation after 2 seconds: "
+                + (next ? "On" : "Off"), 3500);
+    }
+    private void refreshAutoSendButtons() {
+        String t = "Auto: " + (autoSendEnabled() ? "On" : "Off");
+        if (btnAutoSendPanel != null) btnAutoSendPanel.setText(t);
+        if (btnAutoSendCompact != null) btnAutoSendCompact.setText(t);
+    }
+    /** Beta13 (Mickey): Auto-send, CC, Settings are buttons in the
+     *  SAME top row as status/Wake/Mute/Compact -- no separate big
+     *  tools row. Beta16: Browser button removed entirely (Mickey:
+     *  confusing, he does not want it opening a regular browser).
+     *  They shrink/ellipsize with the panel instead of clipping. */
+    private void addHeaderToolsTo(LinearLayout row, boolean compact) {
+        Button auto = modeButton("", v -> toggleAutoSend());
+        auto.setContentDescription(
+                "Toggle auto-send dictation after 2 seconds");
+        auto.setTextSize(14);
+        if (compact) btnAutoSendCompact = auto; else btnAutoSendPanel = auto;
+        addHeaderTool(row, auto, 1.05f);
+        if (!compact) {
+            btnSubsPanel = modeButton("CC On", v -> cycleSubs());
+            btnSubsPanel.setContentDescription(
+                    "Toggle captions pulled from the web app");
+            btnSubsPanel.setTextSize(14);
+            addHeaderTool(row, btnSubsPanel, 0.62f);
+        }
+        Button settings = modeButton("Settings", v -> showSettingsMenu());
+        settings.setContentDescription(
+                "Open settings, including Check for updates");
+        settings.setTextSize(14);
+        addHeaderTool(row, settings, 0.95f);
+        refreshAutoSendButtons();
+        refreshHorizonButtons();
+    }
+    private void addHeaderTool(LinearLayout row, Button b, float w) {
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0, dp(40), w);
+        lp.setMargins(dp(2), 0, dp(2), 0);
+        headerToolButtons.add(b);
+        row.addView(b, lp);
     }
 
     /** Beta9 quick prompts: one row of editable shortcut buttons.
@@ -474,8 +619,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             lp.setMargins(dp(4), 0, dp(4), 0);
             row.addView(b, lp);
         }
+        quickPromptRows.add(row);
         refreshQuickPrompts();
         return row;
+    }
+
+    /** Beta11: quick prompts off by default (Mickey), incl. upgrades. */
+    private boolean quickPromptsEnabled() {
+        return prefs.getBoolean("quickPromptsEnabled", false);
     }
 
     private String quickPrompt(int idx) {
@@ -484,6 +635,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     private void refreshQuickPrompts() {
+        for (LinearLayout row : quickPromptRows) {
+            row.setVisibility(quickPromptsEnabled()
+                    && lastResponsiveH >= 440
+                    ? View.VISIBLE : View.GONE);
+        }
         // Buttons were added compact-row then expanded-row (or the
         // reverse depending on build order); index by position % 3.
         for (int i = 0; i < quickPromptButtons.size(); i++) {
@@ -514,28 +670,17 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     private void showQuickPromptDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        box.setPadding(pad, dp(8), pad, dp(8));
+        LinearLayout body = glassBody();
+        body.addView(glassText("One tap sends the prompt into chat. "
+                + "Leave a slot blank to hide its button.",
+                16, MUTED, false));
         final EditText[] inputs = new EditText[3];
         for (int i = 0; i < 3; i++) {
-            EditText e = new EditText(this);
-            e.setHint(QUICK_DEFAULTS[i]);
-            e.setSingleLine(true);
-            e.setText(quickPrompt(i));
-            e.setSelection(e.getText().length());
-            inputs[i] = e;
-            box.addView(e);
+            inputs[i] = glassInput(QUICK_DEFAULTS[i], quickPrompt(i));
+            body.addView(inputs[i]);
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        new AlertDialog.Builder(this)
-                .setTitle("Quick prompts")
-                .setMessage("One tap sends the prompt into chat. "
-                        + "Leave a slot blank to hide its button.")
-                .setView(scroll)
-                .setPositiveButton("Save", (d, w) -> {
+        showGlassSheet("Quick prompts", null, body,
+                "Save", () -> {
                     SharedPreferences.Editor ed = prefs.edit();
                     for (int i = 0; i < 3; i++) {
                         String v = inputs[i].getText().toString().trim();
@@ -545,9 +690,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     ed.apply();
                     refreshQuickPrompts();
                     showBubble("Quick prompts saved.", 3500);
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                    showSettingsMenu();
+                },
+                "Back", () -> showSettingsMenu(), true);
     }
 
     /** Beta9 accent palette. Applied before UI build; changing it
@@ -582,22 +727,49 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
     }
 
+    /** Beta11 light mode: pale liquid glass, dark readable text,
+     *  accent tint preserved. Dark = beta3-10 palette unchanged.
+     *  Existing users default Dark; only first-run onboarding or
+     *  Settings changes it. */
+    private static void applyTheme(String accent, boolean light) {
+        applyAccentPalette(accent);
+        LIGHT_MODE = light;
+        if (!light) {
+            BG = Color.BLACK;
+            BAR = Color.argb(205, 0x13, 0x20, 0x30);
+            FG = Color.rgb(0xF8, 0xFA, 0xFC);
+            MUTED = Color.rgb(0xA8, 0xB3, 0xC2);
+            return;
+        }
+        BG = Color.rgb(0xED, 0xF1, 0xF6);
+        BAR = Color.argb(225, 0xFF, 0xFF, 0xFF);
+        FG = Color.rgb(0x14, 0x20, 0x2E);
+        MUTED = Color.rgb(0x55, 0x65, 0x76);
+        SURFACE = paleGlass(SURFACE, 0.86f, 205);
+        SURFACE_2 = paleGlass(SURFACE_2, 0.78f, 230);
+        STROKE = Color.argb(95, Color.red(ACCENT_DARK),
+                Color.green(ACCENT_DARK), Color.blue(ACCENT_DARK));
+    }
+
+    private static int paleGlass(int color, float f, int alpha) {
+        return Color.argb(alpha, blend(Color.red(color), 255, f),
+                blend(Color.green(color), 255, f),
+                blend(Color.blue(color), 255, f));
+    }
+
     private void showAccentDialog() {
         String current = prefs.getString("accent", "Blue");
-        int checked = 0;
-        for (int i = 0; i < ACCENT_NAMES.length; i++) {
-            if (ACCENT_NAMES[i].equals(current)) checked = i;
+        LinearLayout body = glassBody();
+        for (String name : ACCENT_NAMES) {
+            glassRow(body, name, name.equals(current) ? "\u2713" : null,
+                    () -> {
+                        prefs.edit().putString("accent", name).apply();
+                        closeGlassSheet();
+                        recreate();
+                    });
         }
-        new AlertDialog.Builder(this)
-                .setTitle("Accent color")
-                .setSingleChoiceItems(ACCENT_NAMES, checked, (d, which) -> {
-                    prefs.edit().putString("accent",
-                            ACCENT_NAMES[which]).apply();
-                    d.dismiss();
-                    recreate();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+        showGlassSheet("Accent color", null, body,
+                null, null, "Back", () -> showSettingsMenu(), true);
     }
 
     private void addWeighted(LinearLayout row, View child) {
@@ -629,12 +801,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         return Math.round(from + (to - from) * f);
     }
 
-    /** Beta3: plain dark black background (no AI backdrop,
+    /** Beta3: plain dark black background (Mickey: no AI backdrop,
      *  not user-pickable). The glass panels provide all the depth. */
     private GradientDrawable glassBackdrop() {
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.BLACK, Color.BLACK});
+                LIGHT_MODE ? new int[]{Color.rgb(0xF7, 0xF9, 0xFC),
+                        Color.rgb(0xE3, 0xEA, 0xF2)}
+                        : new int[]{Color.BLACK, Color.BLACK});
         return g;
     }
 
@@ -661,7 +835,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         TextView text = new TextView(this);
         text.setText(lastCaptionText);
         text.setTextColor(Color.rgb(0x11, 0x18, 0x27));
-        text.setTextSize(compact ? 19 : 20);
+        text.setTextSize(captionTextSize() + (compact ? 0 : 1));
         text.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         text.setLineSpacing(dp(2), 1.08f);
         text.setMaxLines(compact ? 4 : 3);
@@ -683,6 +857,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     private void refreshCaptionCards() {
+        if (compactCaption != null)
+            compactCaption.setTextSize(captionTextSize());
+        if (panelCaption != null)
+            panelCaption.setTextSize(captionTextSize() + 1);
         boolean on = subsMode != 2;
         if (compactCaptionCard != null)
             compactCaptionCard.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -724,22 +902,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     /** Beta9: last caption lines, newest last. Session-only. */
     private void showCaptionHistory() {
-        String body = captionHistory.isEmpty()
+        String text = captionHistory.isEmpty()
                 ? "No caption lines yet this session. Lines appear "
                         + "here as captions come in."
                 : String.join("\n\n", captionHistory);
-        TextView tv = new TextView(this);
-        tv.setText(body);
-        tv.setTextSize(16);
-        int pad = dp(20);
-        tv.setPadding(pad, dp(12), pad, dp(12));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(tv);
-        new AlertDialog.Builder(this)
-                .setTitle("Recent captions")
-                .setView(scroll)
-                .setPositiveButton("Close", null)
-                .show();
+        LinearLayout body = glassBody();
+        body.addView(glassText(text, 16, FG, false));
+        showGlassSheet("Recent captions", null, body,
+                "Close", null, null, null, true);
     }
 
     /**
@@ -755,37 +925,55 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
         compactContent = new LinearLayout(this);
         compactContent.setOrientation(LinearLayout.VERTICAL);
-        compactContent.setPadding(dp(14), dp(12), dp(14), dp(14));
+        compactContent.setPadding(dp(10), dp(10), dp(10), dp(10));
+        compactContent.setMinimumWidth(0);
+        compactContent.setMinimumHeight(0);
         layer.addView(compactContent, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // Header: who this is, what state it is in, captions toggle.
         LinearLayout header = new LinearLayout(this);
+        compactHeader = header;
         topLeftBox = header;
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleBox = new LinearLayout(this);
+        compactTitleBox = titleBox;
         titleBox.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Muse Quest");
+        title.setText("Muse Quest 1.0");
         title.setTextColor(FG);
         title.setTextSize(26);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setSingleLine(true);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest V5 beta10");
+        beta.setText("Muse Quest 1.0");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
-        titleBox.addView(beta);
+        beta.setSingleLine(true);
+        beta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        versionViews.add(beta);
+        beta.setVisibility(View.GONE); // title already carries full version (Mickey)
+        TextView clockBattery = new TextView(this);
+        clockBattery.setTextColor(MUTED);
+        clockBattery.setTextSize(13);
+        clockBattery.setSingleLine(true);
+        clockBattery.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleBox.addView(clockBattery);
+        if (clockBatteryPanel == null) clockBatteryPanel = clockBattery;
+        else clockBatteryCompact = clockBattery;
         header.addView(titleBox, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.25f));
 
         LinearLayout pill = new LinearLayout(this);
         compactStatusPill = pill;
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
-        pill.setPadding(dp(11), dp(7), dp(11), dp(7));
-        pill.setBackground(rounded(SURFACE_2, 26, STROKE));
+        pill.setPadding(dp(8), dp(7), dp(8), dp(7));
+        pill.setBackground(rounded(SURFACE_2, 28, STROKE));
         compactStatusDot = new TextView(this);
         compactStatusDot.setText("●");
         compactStatusDot.setTextColor(MUTED);
@@ -798,8 +986,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         compactStatus.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         pill.addView(compactStatus);
         LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
-        pillLp.rightMargin = dp(8);
+                0, dp(40), 0.55f);
+        pillLp.rightMargin = dp(4);
         header.addView(pill, pillLp);
 
         // Small Wake glass button up top,
@@ -808,24 +996,23 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         btnCompactWake.setContentDescription("Toggle listening for Hey, " + museName());
         btnCompactWake.setTextSize(14);
         LinearLayout.LayoutParams wakeLp =
-                new LinearLayout.LayoutParams(dp(108), dp(48));
-        wakeLp.rightMargin = dp(8);
+                new LinearLayout.LayoutParams(0, dp(40), 0.95f);
+        wakeLp.rightMargin = dp(4);
         header.addView(btnCompactWake, wakeLp);
 
         btnSubs = horizonButton("CC On", v -> cycleSubs());
         btnSubs.setContentDescription("Toggle captions pulled from the web app");
         btnSubs.setTextSize(14);
         LinearLayout.LayoutParams ccLp =
-                new LinearLayout.LayoutParams(dp(80), dp(48));
-        ccLp.rightMargin = dp(8);
+                new LinearLayout.LayoutParams(0, dp(40), 0.62f);
+        ccLp.rightMargin = dp(4);
         header.addView(btnSubs, ccLp);
 
-        // Beta9: small Mute glass button up top (compact).
-        btnCompactMute = modeButton("Mute", v -> toggleMute());
-        btnCompactMute.setContentDescription("Mute microphone in call");
-        btnCompactMute.setTextSize(14);
-        header.addView(btnCompactMute,
-                new LinearLayout.LayoutParams(dp(80), dp(48)));
+        // Beta17 (Mickey): Mute left the top bar -- small mute now
+        // sits right of the compact Hang up button (dock below).
+        // Beta16: Auto/Settings in this same top row; no Browser.
+        addHeaderToolsTo(header, true);
+        registerHeaderViews(header, compactTitleBox, compactHeaderViews);
         compactContent.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -836,6 +1023,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         // bigger/smaller grows/shrinks this card first and never
         // squeezes the caption pill or the button dock.
         LinearLayout stage = new LinearLayout(this);
+        compactStage = stage;
+        stage.setMinimumHeight(0);
         stage.setOrientation(LinearLayout.VERTICAL);
         stage.setGravity(Gravity.CENTER);
         stage.setPadding(dp(24), dp(18), dp(24), dp(18));
@@ -913,40 +1102,52 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         compactContent.addView(actions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Primary actions.
+        // Beta16 (Mickey): one big Start call/Hang up button on the
+        // top row; Dictate/Camera/Chat equal-sized and centered on
+        // the bottom row (was: off-center, Hang up slightly larger).
         LinearLayout dock = new LinearLayout(this);
         bottomBox = dock;
         dock.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout primary = new LinearLayout(this);
-        primary.setOrientation(LinearLayout.HORIZONTAL);
         btnCompactCall = modeButton("Call " + museName(), v -> toggleCall());
         btnCompactCall.setContentDescription("Start or end the voice call");
-        btnDictate = modeButton("Dictate", v -> toggleDictation());
-        btnDictate.setContentDescription("Dictate a text message");
-        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(0, dp(64), 1.35f);
+        btnCompactCall.setTextSize(21); // Beta17: larger-button text bigger
+        // Beta17 (Mickey): regular/compact view -- little Mute
+        // button right of Hang up, about 1/8 of the row (weights
+        // 7:1), same height as Hang up so it stays pressable.
+        // Red when muted, regular color when live.
+        LinearLayout callRow = new LinearLayout(this);
+        callRow.setOrientation(LinearLayout.HORIZONTAL);
+        callRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(
+                0, dp(64), 7f);
         callLp.setMargins(dp(4), dp(4), dp(4), dp(4));
-        primary.addView(btnCompactCall, callLp);
-        LinearLayout.LayoutParams dictLp = new LinearLayout.LayoutParams(0, dp(64), 1f);
-        dictLp.setMargins(dp(4), dp(4), dp(4), dp(4));
-        primary.addView(btnDictate, dictLp);
-        dock.addView(primary);
+        callRow.addView(btnCompactCall, callLp);
+        btnCompactMute = modeButton("Mute", v -> toggleMute());
+        btnCompactMute.setContentDescription("Mute microphone in call");
+        btnCompactMute.setTextSize(13);
+        btnCompactMute.setPadding(dp(2), dp(2), dp(2), dp(2));
+        LinearLayout.LayoutParams cmLp = new LinearLayout.LayoutParams(
+                0, dp(64), 1f);
+        cmLp.setMargins(0, dp(4), dp(4), dp(4));
+        callRow.addView(btnCompactMute, cmLp);
+        dock.addView(callRow);
 
-        // Secondary actions.
         LinearLayout secondary = new LinearLayout(this);
         secondary.setOrientation(LinearLayout.HORIZONTAL);
+        secondary.setGravity(Gravity.CENTER);
+        btnDictate = modeButton("Dictate", v -> toggleDictation());
+        btnDictate.setContentDescription("Dictate a text message");
+        btnDictate.setTextSize(18);
         btnCamera = modeButton("Camera", v -> captureAndAsk());
         btnCamera.setContentDescription("Ask about what the Quest cameras see");
+        btnCamera.setTextSize(18);
         btnCompactChat = modeButton("Chat", v -> setFairyMode(false));
         btnCompactChat.setContentDescription("Open the full muse.ai chat panel");
+        btnCompactChat.setTextSize(18);
+        addWeighted(secondary, btnDictate);
         addWeighted(secondary, btnCamera);
         addWeighted(secondary, btnCompactChat);
         dock.addView(secondary);
-        Button update = modeButton("Settings", v -> showSettingsMenu());
-        update.setContentDescription("Open settings, including Check for updates");
-        LinearLayout.LayoutParams updateLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        updateLp.setMargins(dp(4), dp(2), dp(4), 0);
-        dock.addView(update, updateLp);
         compactContent.addView(dock, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -1045,61 +1246,230 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     /**
-     * Beta3 responsive pass. Quest window resizing is preserved exactly
-     * as beta1 (manifest layout min/default unchanged, resizeable
-     * activity, same configChanges); this only adapts the glass UI
-     * inside whatever size the panel is dragged to -- compact and
-     * expanded, portrait or landscape, min/default/large. Narrow:
-     * status pill collapses to its dot so Wake + CC stay up top.
-     * Short/landscape: status detail and caption reserve shrink so
-     * the presence card and big Call target keep room. Everything
-     * else is weighted layout that already stretches.
+     * Beta13 responsive pass (Mickey: shrinking the panel cut content
+     * off -- that part of the screen "didn't exist"). Root causes:
+     * manifest min 320x500 cropped smaller Horizon frames, fixed-width
+     * header buttons overflowed, fixed vertical heights overflowed,
+     * and this pass keyed off Configuration which Horizon panel
+     * resize does not reliably update. Now: min 240x320, every header
+     * control weighted/shrinkable in ONE top row, and this runs from
+     * the root layout listener with the actual panel size. Secondary
+     * UI collapses first (presence stage, clock, version line, quick
+     * prompts); captions and Call/Dictate/Camera/Chat stay visible.
      */
+    /** Beta15: remember each top-row control + its Beta14 shrink
+     *  weight, and give buttons minimal side padding so wrap-content
+     *  really is just the word plus a little breathing room. */
+    private void registerHeaderViews(LinearLayout row, View titleBox,
+            java.util.List<View> out) {
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View v = row.getChildAt(i);
+            if (v == titleBox) continue;
+            out.add(v);
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            headerWeights.put(v, lp instanceof LinearLayout.LayoutParams
+                    ? ((LinearLayout.LayoutParams) lp).weight : 0f);
+            if (v instanceof Button)
+                v.setPadding(dp(12), dp(8), dp(12), dp(8));
+        }
+    }
+
+    /** Beta16 (Mickey): top-bar buttons a little larger than
+     *  Beta15, ALL the same size as each other, easy to press, not
+     *  so big they condense, with a bit more space between the
+     *  Muse Quest/version title and the buttons. When equal-width
+     *  buttons + title fit, each button gets the widest label's
+     *  width (min 68dp); when they do not fit (narrow panel), they
+     *  fall back to equal weights so they stay the same size as
+     *  each other while shrinking/ellipsizing -- resize never
+     *  clips. The status pill is not a button: it hugs its text. */
+    private void applyHeaderHug(java.util.List<View> views,
+            LinearLayout titleBox, int wDp) {
+        if (views.isEmpty() || titleBox == null) return;
+        int unspecified = View.MeasureSpec.makeMeasureSpec(
+                0, View.MeasureSpec.UNSPECIFIED);
+        titleBox.measure(unspecified, unspecified);
+        int titleW = titleBox.getMeasuredWidth();
+        int widest = dp(68);
+        int pillW = 0, buttons = 0;
+        for (View v : views) {
+            if (v.getVisibility() == View.GONE) continue;
+            v.measure(unspecified, unspecified);
+            if (v instanceof Button) {
+                buttons++;
+                widest = Math.max(widest, v.getMeasuredWidth());
+            } else {
+                pillW += v.getMeasuredWidth() + dp(6);
+            }
+        }
+        // Title + extra title gap + pill + equal buttons + gaps.
+        int need = titleW + dp(16) + pillW
+                + buttons * (widest + dp(6));
+        boolean equal = need <= dp(wDp) - dp(16);
+        for (View v : views) {
+            LinearLayout.LayoutParams lp =
+                    (LinearLayout.LayoutParams) v.getLayoutParams();
+            if (lp == null) continue;
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            if (v instanceof Button) {
+                if (equal) {
+                    lp.width = widest;
+                    lp.weight = 0f;
+                } else {
+                    lp.width = 0;
+                    lp.weight = 1f; // same size as each other
+                }
+            } else {
+                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.weight = 0f;
+            }
+            v.setLayoutParams(lp);
+        }
+        LinearLayout.LayoutParams tlp =
+                (LinearLayout.LayoutParams) titleBox.getLayoutParams();
+        if (tlp != null) {
+            tlp.width = 0;
+            tlp.weight = 1f;
+            tlp.rightMargin = dp(14); // space before the buttons
+            titleBox.setLayoutParams(tlp);
+        }
+    }
+
     private void applyResponsiveLayout() {
         android.content.res.Configuration cfg =
                 getResources().getConfiguration();
-        int w = cfg.screenWidthDp;
-        int h = cfg.screenHeightDp;
-        boolean narrow = w > 0 && w < 460;
-        boolean shortH = h > 0 && h < 560;
+        applyResponsiveLayout(cfg.screenWidthDp, cfg.screenHeightDp);
+    }
+
+    private void setLpHeight(View v, int hDp) {
+        if (v == null) return;
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (lp != null && lp.height != dp(hDp)) {
+            lp.height = dp(hDp);
+            v.setLayoutParams(lp);
+        }
+    }
+
+    private void applyResponsiveLayout(int w, int h) {
+        if (w <= 0 || h <= 0) return;
+        if (w == lastResponsiveW && h == lastResponsiveH) return;
+        lastResponsiveW = w; lastResponsiveH = h;
+        boolean narrow = w < 520;
+        boolean veryNarrow = w < 380;
+        boolean shortH = h < 560;
+        boolean veryShort = h < 440;
+        // Status pill collapses to its dot when narrow.
         if (compactStatus != null)
             compactStatus.setVisibility(narrow ? View.GONE : View.VISIBLE);
         if (panelStatus != null)
             panelStatus.setVisibility(narrow ? View.GONE : View.VISIBLE);
-        if (btnCompactWake != null) {
-            ViewGroup.LayoutParams lp = btnCompactWake.getLayoutParams();
-            if (lp != null) { lp.width = dp(narrow ? 96 : 108); btnCompactWake.setLayoutParams(lp); }
+        // Title/version/clock shrink, then secondary lines collapse.
+        for (TextView t : titleViews)
+            t.setTextSize(veryNarrow ? 13 : narrow ? 15 : 19);
+        for (TextView t : versionViews) {
+            t.setTextSize(veryNarrow ? 10 : 12);
+            t.setVisibility(veryShort ? View.GONE : View.VISIBLE);
         }
-        if (btnWake != null) {
-            ViewGroup.LayoutParams lp = btnWake.getLayoutParams();
-            if (lp != null) { lp.width = dp(narrow ? 96 : 108); btnWake.setLayoutParams(lp); }
+        int clockVis = (narrow || shortH) ? View.GONE : View.VISIBLE;
+        if (clockBatteryCompact != null)
+            clockBatteryCompact.setVisibility(clockVis);
+        if (clockBatteryPanel != null)
+            clockBatteryPanel.setVisibility(clockVis);
+        // One top row: all controls smaller + shrinkable.
+        int headH = veryShort ? 38 : 46;
+        Button[] head = {btnWake, btnCompactWake, btnSubs};
+        for (Button b : head) {
+            setLpHeight(b, headH);
+            if (b != null) b.setTextSize(veryNarrow ? 11 : 14);
         }
-        if (btnSubs != null) {
-            ViewGroup.LayoutParams lp = btnSubs.getLayoutParams();
-            if (lp != null) { lp.width = dp(narrow ? 68 : 80); btnSubs.setLayoutParams(lp); }
+        // Beta17: reload glyph must NOT shrink to label size.
+        setLpHeight(btnReload, headH);
+        if (btnReload != null)
+            btnReload.setTextSize(veryNarrow ? 24 : 30);
+        for (Button b : headerToolButtons) {
+            setLpHeight(b, headH);
+            b.setTextSize(veryNarrow ? 11 : 14);
         }
-        if (btnCompactMute != null) {
-            ViewGroup.LayoutParams lp = btnCompactMute.getLayoutParams();
-            if (lp != null) { lp.width = dp(narrow ? 68 : 80); btnCompactMute.setLayoutParams(lp); }
+        if (compactStatusPill != null) setLpHeight(compactStatusPill, headH);
+        if (panelStatusPill != null) setLpHeight(panelStatusPill, headH);
+        if (expandedBar != null)
+            expandedBar.setPadding(dp(8), dp(veryShort ? 4 : 8),
+                    dp(6), dp(veryShort ? 4 : 8));
+        if (compactContent != null) {
+            int pad = veryShort ? 6 : 10;
+            compactContent.setPadding(dp(pad), dp(pad), dp(pad), dp(pad));
         }
-        if (btnMute != null) {
-            ViewGroup.LayoutParams lp = btnMute.getLayoutParams();
-            if (lp != null) { lp.width = dp(narrow ? 76 : 88); btnMute.setLayoutParams(lp); }
+        // Presence stage is secondary: shrink, then collapse entirely
+        // on short panels so captions + dock always fit.
+        if (compactStage != null)
+            compactStage.setVisibility(h < 520 ? View.GONE : View.VISIBLE);
+        if (micStatus != null) {
+            micStatus.setMaxLines(shortH ? 2 : 3);
+            micStatus.setVisibility(h < 600 ? View.GONE : View.VISIBLE);
         }
-        if (micStatus != null) micStatus.setMaxLines(shortH ? 2 : 3);
-        if (presenceTitle != null) presenceTitle.setTextSize(shortH ? 26 : 34);
-        if (presenceDot != null) presenceDot.setTextSize(shortH ? 15 : 20);
-        if (compactCaption != null)
-            compactCaption.setMinHeight(dp(shortH ? 48 : 76));
-        if (panelCaption != null)
-            panelCaption.setMinHeight(dp(shortH ? 40 : 58));
+        if (presenceTitle != null) presenceTitle.setTextSize(shortH ? 24 : 34);
+        if (presenceDot != null) presenceDot.setTextSize(shortH ? 14 : 20);
+        // Captions stay, reserve shrinks.
+        if (compactCaption != null) {
+            compactCaption.setMinHeight(dp(veryShort ? 0 : shortH ? 36 : 76));
+            compactCaption.setMaxLines(veryShort ? 2 : shortH ? 3 : 4);
+        }
+        if (panelCaption != null) {
+            panelCaption.setMinHeight(dp(veryShort ? 0 : shortH ? 30 : 58));
+            panelCaption.setMaxLines(veryShort ? 2 : 3);
+        }
+        if (compactCaptionCard != null)
+            compactCaptionCard.setPadding(dp(12), dp(veryShort ? 6 : 12),
+                    dp(12), dp(veryShort ? 6 : 14));
+        if (panelCaptionCard != null)
+            panelCaptionCard.setPadding(dp(12), dp(veryShort ? 6 : 12),
+                    dp(12), dp(veryShort ? 6 : 14));
+        // Quick prompts are optional: collapse on very short panels.
+        for (LinearLayout row : quickPromptRows)
+            row.setVisibility(quickPromptsEnabled() && !veryShort
+                    ? View.VISIBLE : View.GONE);
+        // Primary controls stay visible, just shorter.
+        setLpHeight(btnCompactCall, veryShort ? 46 : shortH ? 54 : 64);
+        setLpHeight(btnCompactMute, veryShort ? 46 : shortH ? 54 : 64);
+        if (btnCompactMute != null)
+            btnCompactMute.setTextSize(veryNarrow ? 10 : 13);
+        // Beta16: bottom row Dictate/Camera/Chat one equal height.
+        setLpHeight(btnDictate, veryShort ? 42 : shortH ? 50 : 56);
+        setLpHeight(btnCamera, veryShort ? 42 : shortH ? 50 : 56);
+        setLpHeight(btnCompactChat, veryShort ? 42 : shortH ? 50 : 56);
+        setLpHeight(btnOpen, veryShort ? 46 : shortH ? 54 : 60);
+        setLpHeight(btnMute, veryShort ? 46 : shortH ? 54 : 60);
+        if (btnMute != null) btnMute.setTextSize(veryNarrow ? 10 : 13);
+        setLpHeight(btnDictatePanel, veryShort ? 42 : shortH ? 50 : 56);
+        setLpHeight(btnCameraPanel, veryShort ? 42 : shortH ? 50 : 56);
+        // Beta17: Compact sits in that same row, same height.
+        setLpHeight(fairyToggle, veryShort ? 42 : shortH ? 50 : 56);
+        // Beta17 (Mickey): larger buttons get larger text (was
+        // 16sp, hard to see); step down only on narrow panels so
+        // labels still fit/ellipsize instead of clipping.
+        int bigText = veryNarrow ? 16 : narrow ? 18 : 21;
+        int rowText = veryNarrow ? 13 : narrow ? 15 : 18;
+        if (btnOpen != null) btnOpen.setTextSize(bigText);
+        if (btnCompactCall != null) btnCompactCall.setTextSize(bigText);
+        for (Button b : new Button[]{btnDictatePanel, btnCameraPanel,
+                fairyToggle, btnDictate, btnCamera, btnCompactChat}) {
+            if (b != null) b.setTextSize(rowText);
+        }
+        setLpHeight(btnInsert, veryShort ? 38 : 48);
+        setLpHeight(btnCopy, veryShort ? 38 : 48);
+        setLpHeight(btnCancelSend, veryShort ? 38 : 48);
+        // Beta16: equal-size top buttons; equal-weight shrink when narrow.
+        applyHeaderHug(expandedHeaderViews, expandedTitleBox, w);
+        applyHeaderHug(compactHeaderViews, compactTitleBox, w);
     }
 
     @Override
     public void onConfigurationChanged(
             android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        applyResponsiveLayout();
+        lastResponsiveW = -1; lastResponsiveH = -1;
+        applyResponsiveLayout(newConfig.screenWidthDp,
+                newConfig.screenHeightDp);
     }
 
     private void toggleMode3d() {
@@ -1111,7 +1481,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     /**
-     * Beta3 settings menu: updates live here (asked for a
+     * Beta3 settings menu: updates live here (Mickey asked for a
      * settings menu where updates can go), alongside the CC and Wake
      * toggles and auto-send. The small Wake button stays up top in
      * both headers; this menu mirrors it for discoverability.
@@ -1129,45 +1499,26 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * speaker label, status text, and the "Hey, <name>" wake phrase.
      */
     private void showMuseNameDialog(boolean firstRun) {
-        final EditText input = new EditText(this);
-        input.setHint("Muse");
-        input.setSingleLine(true);
-        input.setText(firstRun ? "" : museName());
-        input.setSelection(input.getText().length());
-        // Beta9: optional wake pronunciation, separate from spelling.
-        final EditText pron = new EditText(this);
-        pron.setHint("Wake pronunciation (optional, e.g. soods)");
-        pron.setSingleLine(true);
-        pron.setText(firstRun ? "" : MuseName.pronunciation(this));
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        box.setPadding(pad, dp(8), pad, dp(8));
-        box.addView(input);
-        box.addView(pron);
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle("What's your Muse's name?")
-                .setMessage("Type your Muse's name. It will be used on the "
-                        + "Call button, captions, and the wake phrase "
-                        + "\u201cHey, <name>\u201d. Leave it blank to just "
-                        + "use \u201cMuse\u201d. Heads up: the offline voice "
-                        + "model only knows common English words, so an "
-                        + "unusual name may not trigger by voice \u2014 "
-                        + "\u201cHey, Muse\u201d always works as a fallback. "
-                        + "You can change this any time in Settings. "
-                        + "If the name is spelled unusually, add how "
-                        + "it sounds in the pronunciation field.")
-                .setView(box)
-                .setPositiveButton("Save", (d, w) ->
-                        applyMuseName(input.getText().toString(),
-                                pron.getText().toString()))
-                .setCancelable(!firstRun);
-        if (firstRun) {
-            b.setNegativeButton("Skip", (d, w) -> applyMuseName("", ""));
-        } else {
-            b.setNegativeButton("Cancel", null);
-        }
-        b.show();
+        if (firstRun) { showOnboarding(2); return; }
+        LinearLayout body = glassBody();
+        body.addView(glassText("Used on the Call button, captions, "
+                + "and the wake phrase \u201cHey, <name>\u201d. "
+                + "\u201cHey, Muse\u201d always works as a fallback. "
+                + "If the name is spelled unusually, add how it "
+                + "sounds in the pronunciation field.", 16, MUTED, false));
+        EditText input = glassInput("Muse", museName());
+        body.addView(input);
+        EditText pron = glassInput(
+                "Wake pronunciation (optional, e.g. soods)",
+                MuseName.pronunciation(this));
+        body.addView(pron);
+        showGlassSheet("What's your Muse's name?", null, body,
+                "Save", () -> {
+                    applyMuseName(input.getText().toString(),
+                            pron.getText().toString());
+                    showSettingsMenu();
+                },
+                "Back", () -> showSettingsMenu(), true);
     }
 
     private void applyMuseName(String raw, String pronunciation) {
@@ -1224,125 +1575,661 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     /** Beta9: edit only the wake pronunciation. Blank = use name. */
     private void showPronunciationDialog() {
-        final EditText input = new EditText(this);
-        input.setHint("e.g. soods (blank uses the name)");
-        input.setSingleLine(true);
-        input.setText(MuseName.pronunciation(this));
-        input.setSelection(input.getText().length());
-        int pad = dp(20);
-        input.setPadding(pad, dp(12), pad, dp(12));
-        new AlertDialog.Builder(this)
-                .setTitle("Wake pronunciation")
-                .setMessage("How \u201c" + museName() + "\u201d sounds, "
-                        + "spelled with common English words. The wake "
-                        + "phrase becomes \u201cHey, <pronunciation>\u201d; "
-                        + "the display name does not change. Leave blank "
-                        + "to use the name itself.")
-                .setView(input)
-                .setPositiveButton("Save", (d, w) -> {
+        LinearLayout body = glassBody();
+        body.addView(glassText("How \u201c" + museName()
+                + "\u201d sounds, spelled with common English words. "
+                + "The wake phrase becomes \u201cHey, "
+                + "<pronunciation>\u201d; the display name does not "
+                + "change. Leave blank to use the name itself.",
+                16, MUTED, false));
+        EditText input = glassInput("e.g. soods (blank uses the name)",
+                MuseName.pronunciation(this));
+        body.addView(input);
+        showGlassSheet("Wake pronunciation", null, body,
+                "Save", () -> {
                     MuseName.setPronunciation(this,
                             input.getText().toString());
                     applyMuseName(museName(),
                             MuseName.pronunciation(this));
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
+                    showSettingsMenu();
+                },
+                "Back", () -> showSettingsMenu(), true);
     }
 
+    /** Beta11 appearance picker: two preview cards, glass sheet.
+     *  Onboarding appearance is onboarding step 3. */
+    private void showAppearanceDialog(boolean onboarding) {
+        if (onboarding) { showOnboarding(3); return; }
+        String current = prefs.getString("appearance", "Dark");
+        LinearLayout body = glassBody();
+        body.addView(buildAppearanceCards(current, mode -> {
+            prefs.edit().putString("appearance", mode)
+                    .putBoolean("appearancePending", false).apply();
+            closeGlassSheet();
+            if (!mode.equals(current)) recreate();
+            else showSettingsMenu();
+        }));
+        showGlassSheet("Appearance", "Pick how Muse Quest looks.", body,
+                null, null, "Back", () -> showSettingsMenu(), true);
+    }
+
+    private int captionTextSize() {
+        int v = prefs.getInt("captionTextSize", 19);
+        return v == 16 || v == 23 ? v : 19;
+    }
+
+    private void refreshClockBattery() {
+        boolean show = prefs.getBoolean("showClockBattery", true);
+        String text = "";
+        if (show) {
+            String time = java.text.DateFormat.getTimeInstance(
+                    java.text.DateFormat.SHORT).format(new java.util.Date());
+            int pct = -1;
+            try {
+                android.content.Intent batt = registerReceiver(null,
+                        new android.content.IntentFilter(
+                                android.content.Intent.ACTION_BATTERY_CHANGED));
+                if (batt != null) {
+                    int level = batt.getIntExtra(
+                            android.os.BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = batt.getIntExtra(
+                            android.os.BatteryManager.EXTRA_SCALE, 100);
+                    if (level >= 0 && scale > 0) pct = level * 100 / scale;
+                }
+            } catch (Exception ignored) {}
+            text = time + (pct >= 0 ? "  \u2022  " + pct + "%" : "");
+        }
+        for (TextView tv : new TextView[]{clockBatteryPanel, clockBatteryCompact}) {
+            if (tv != null) {
+                tv.setText(text);
+                tv.setVisibility(show ? View.VISIBLE : View.GONE);
+            }
+        }
+    }
+
+    /** Beta11: test the wake word without starting a call. */
+    private void showWakeTestDialog() {
+        if (callActive || callStarting) {
+            showBubble("Hang up first to test the wake word.", 4000);
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            showBubble("Microphone permission needed \u2014 tap Wake first.", 5000);
+            return;
+        }
+        testingWake = true;
+        wakeTestHeard = glassText("Listening\u2026 say \u201cHey, "
+                + museName() + "\u201d", 18, FG, false);
+        LinearLayout body = glassBody();
+        body.addView(wakeTestHeard);
+        showGlassSheet("Test wake word", null, body,
+                "Done", () -> showSettingsMenu(), null, null, true);
+        glassOnClose = () -> testingWake = false;
+        chooseVoiceMode(VoiceEngine.MODE_WAKE);
+        ui.postDelayed(() -> {
+            if (testingWake && glassSheetShowing()) {
+                wakeTestHeard.setText("Didn't hear it yet. Try again, "
+                        + "or check the pronunciation in Settings.");
+            }
+        }, 15000);
+    }
+
+// ------------------------------------------------ Beta17 glass sheets
+    // Mickey: Settings/onboarding/dialogs must look like the app --
+    // dark/light liquid glass, pill controls -- not stock Android
+    // AlertDialogs. One in-app overlay sheet powers all of them.
+    private FrameLayout glassOverlay;
+    private boolean glassCancelable = true;
+    private Runnable glassOnClose;
+    private String onboardingAppearance;
+
+    private int sheetColor() {
+        return LIGHT_MODE ? Color.argb(248, 0xF7, 0xF9, 0xFC)
+                : Color.argb(248, 0x10, 0x18, 0x26);
+    }
+
+    private void closeGlassSheet() {
+        if (glassOverlay == null) return;
+        glassOverlay.setVisibility(View.GONE);
+        glassOverlay.removeAllViews();
+        Runnable r = glassOnClose;
+        glassOnClose = null;
+        if (r != null) r.run();
+    }
+
+    private boolean glassSheetShowing() {
+        return glassOverlay != null
+                && glassOverlay.getVisibility() == View.VISIBLE;
+    }
+
+    /** Glass sheet: scrim + rounded sheet + scrollable body + pill
+     *  footer buttons. Footer actions run after the sheet closes,
+     *  so an action may immediately open the next sheet/step. */
+    private void showGlassSheet(String title, String subtitle, View body,
+            String primaryLabel, Runnable primaryAction,
+            String secondaryLabel, Runnable secondaryAction,
+            boolean cancelable) {
+        if (glassOverlay == null) return;
+        glassOnClose = null;
+        glassCancelable = cancelable;
+        glassOverlay.removeAllViews();
+        glassOverlay.setBackgroundColor(LIGHT_MODE
+                ? Color.argb(120, 0x3A, 0x47, 0x5A)
+                : Color.argb(165, 0, 0, 0));
+        glassOverlay.setPadding(dp(16), dp(16), dp(16), dp(16));
+        glassOverlay.setOnClickListener(v -> {
+            if (glassCancelable) closeGlassSheet();
+        });
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackground(rounded(sheetColor(), 32, STROKE));
+        sheet.setElevation(dp(16));
+        sheet.setPadding(dp(22), dp(20), dp(22), dp(18));
+        sheet.setOnClickListener(v -> { /* absorb scrim taps */ });
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(FG);
+        t.setTextSize(25);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        sheet.addView(t);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView st = new TextView(this);
+            st.setText(subtitle);
+            st.setTextColor(MUTED);
+            st.setTextSize(15);
+            st.setPadding(0, dp(6), 0, dp(4));
+            sheet.addView(st);
+        }
+        if (body != null) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            scroll.addView(body);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            slp.topMargin = dp(10);
+            slp.bottomMargin = dp(10);
+            sheet.addView(scroll, slp);
+        } else {
+            View spacer = new View(this);
+            sheet.addView(spacer, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER);
+        if (secondaryLabel != null) {
+            Button sec = modeButton(secondaryLabel, v -> {
+                closeGlassSheet();
+                if (secondaryAction != null) secondaryAction.run();
+            });
+            sec.setTextSize(17);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, dp(58), 1f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            footer.addView(sec, lp);
+        }
+        if (primaryLabel != null) {
+            Button pri = modeButton(primaryLabel, v -> {
+                closeGlassSheet();
+                if (primaryAction != null) primaryAction.run();
+            });
+            pri.setTextSize(18);
+            styleButton(pri, GREEN);
+            pri.setTextColor(Color.rgb(0x06, 0x2E, 0x22));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, dp(58), secondaryLabel == null ? 1f : 1.4f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            footer.addView(pri, lp);
+        }
+        sheet.addView(footer);
+        glassOverlay.addView(sheet, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        glassOverlay.setVisibility(View.VISIBLE);
+        glassOverlay.bringToFront();
+    }
+
+    private LinearLayout glassBody() {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        return body;
+    }
+
+    private TextView glassText(String text, int size, int color,
+            boolean bold) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(size);
+        tv.setTextColor(color);
+        if (bold) tv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(2), dp(6), dp(2), dp(6));
+        return tv;
+    }
+
+    private void glassSection(LinearLayout body, String label) {
+        TextView tv = glassText(label.toUpperCase(), 13, MUTED, true);
+        tv.setLetterSpacing(0.12f);
+        tv.setPadding(dp(6), dp(16), dp(6), dp(4));
+        body.addView(tv);
+    }
+
+    private void glassRow(LinearLayout body, String label, String value,
+            Runnable action) {
+        Button b = modeButton(value == null || value.isEmpty()
+                ? label : label + "   \u00b7   " + value,
+                v -> { if (action != null) action.run(); });
+        b.setTextSize(17);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(18), dp(4), dp(14), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        lp.setMargins(0, dp(4), 0, dp(4));
+        body.addView(b, lp);
+    }
+
+    private void glassToggle(LinearLayout body, String label, String desc,
+            boolean on, java.util.function.Consumer<Boolean> action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(rounded(SURFACE, 28, STROKE));
+        row.setPadding(dp(18), dp(10), dp(12), dp(10));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView l = glassText(label, 17, FG, true);
+        l.setPadding(0, 0, 0, 0);
+        texts.addView(l);
+        if (desc != null && !desc.isEmpty()) {
+            TextView d = glassText(desc, 13, MUTED, false);
+            d.setPadding(0, dp(2), dp(8), 0);
+            texts.addView(d);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button pill = modeButton(on ? "On" : "Off",
+                v -> action.accept(!on));
+        pill.setTextSize(16);
+        if (on) {
+            styleButton(pill, GREEN);
+            pill.setTextColor(Color.rgb(0x06, 0x2E, 0x22));
+        }
+        row.addView(pill, new LinearLayout.LayoutParams(dp(92), dp(48)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(4), 0, dp(4));
+        body.addView(row, lp);
+    }
+
+    private EditText glassInput(String hint, String text) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(MUTED);
+        e.setTextColor(FG);
+        e.setTextSize(18);
+        e.setSingleLine(true);
+        e.setText(text);
+        e.setSelection(e.getText().length());
+        e.setBackground(rounded(SURFACE_2, 28, STROKE));
+        e.setPadding(dp(18), dp(14), dp(18), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(6), 0, dp(6));
+        e.setLayoutParams(lp);
+        return e;
+    }
+
+    /** Light/Dark preview cards (Beta11 design), shared by
+     *  onboarding and Settings appearance. */
+    private LinearLayout buildAppearanceCards(String current,
+            java.util.function.Consumer<String> onPick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (String mode : new String[]{"Light", "Dark"}) {
+            boolean light = "Light".equals(mode);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(dp(14), dp(16), dp(14), dp(14));
+            card.setBackground(rounded(light
+                    ? Color.rgb(0xF4, 0xF7, 0xFB) : Color.rgb(0x0B, 0x10, 0x18),
+                    26, mode.equals(current) ? ACCENT_DARK
+                            : Color.argb(90, 0x80, 0x8C, 0x9A)));
+            card.setElevation(dp(6));
+            TextView t = new TextView(this);
+            t.setText("Muse Quest 1.0");
+            t.setTextSize(15);
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            t.setTextColor(light ? Color.rgb(0x14, 0x20, 0x2E) : Color.WHITE);
+            card.addView(t);
+            TextView pill = new TextView(this);
+            pill.setText("\u25cf  Idle");
+            pill.setTextSize(13);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(dp(10), dp(5), dp(10), dp(5));
+            pill.setTextColor(light ? Color.rgb(0x14, 0x20, 0x2E) : Color.WHITE);
+            pill.setBackground(rounded(light
+                    ? Color.argb(230, 0xE2, 0xEC, 0xF7)
+                    : Color.argb(200, 0x22, 0x34, 0x4E), 20,
+                    Color.argb(90, 0x80, 0x8C, 0x9A)));
+            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            pillLp.topMargin = dp(10);
+            card.addView(pill, pillLp);
+            TextView cap = new TextView(this);
+            cap.setText("Captions appear here.");
+            cap.setTextSize(13);
+            cap.setGravity(Gravity.CENTER);
+            cap.setPadding(dp(10), dp(8), dp(10), dp(8));
+            cap.setTextColor(Color.rgb(0x11, 0x18, 0x27));
+            cap.setBackground(rounded(Color.argb(246, 0xEE, 0xF4, 0xFA),
+                    18, Color.argb(120, 0xFF, 0xFF, 0xFF)));
+            LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            capLp.topMargin = dp(10);
+            card.addView(cap, capLp);
+            TextView call = new TextView(this);
+            call.setText("Call " + museName());
+            call.setTextSize(14);
+            call.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            call.setGravity(Gravity.CENTER);
+            call.setPadding(dp(10), dp(8), dp(10), dp(8));
+            call.setTextColor(Color.rgb(0x06, 0x2E, 0x22));
+            call.setBackground(rounded(GREEN, 28, 0));
+            LinearLayout.LayoutParams callLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            callLp.topMargin = dp(10);
+            card.addView(call, callLp);
+            TextView label = new TextView(this);
+            label.setText((mode.equals(current) ? "\u2713 " : "") + mode);
+            label.setTextSize(18);
+            label.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            label.setGravity(Gravity.CENTER);
+            label.setPadding(0, dp(12), 0, 0);
+            label.setTextColor(light ? Color.rgb(0x14, 0x20, 0x2E) : Color.WHITE);
+            card.addView(label);
+            card.setContentDescription("Appearance: " + mode);
+            card.setOnClickListener(v -> onPick.accept(mode));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+            row.addView(card, lp);
+        }
+        return row;
+    }
+
+    // ------------------------------------------------ Beta17 onboarding
+    // Fresh installs only; upgraders are marked done silently.
+    // Same glass UI as the app. Quick prompts are deliberately NOT
+    // mentioned here (Mickey: hidden feature, Settings only).
+    private void maybeShowOnboarding() {
+        if (prefs.getBoolean("onboardingDone", false)) return;
+        boolean fresh = !MuseName.isSet(this)
+                || prefs.getBoolean("appearancePending", false)
+                || prefs.getInt("onboardingStep", 0) > 0;
+        if (!fresh) {
+            prefs.edit().putBoolean("onboardingDone", true).apply();
+            return;
+        }
+        int step = prefs.getInt("onboardingStep", 1);
+        if (step < 1 || step > 5) step = 1;
+        final int s = step;
+        ui.postDelayed(() -> {
+            if (!isFinishing()) showOnboarding(s);
+        }, 600);
+    }
+
+    private void showOnboarding(int step) {
+        prefs.edit().putInt("onboardingStep", step).apply();
+        String dots = "Step " + step + " of 5";
+        if (step == 1) {
+            LinearLayout body = glassBody();
+            body.addView(glassText("Muse Quest puts your Muse in a "
+                    + "Quest panel: say \u201cHey, <name>\u201d to start "
+                    + "a voice call, read live captions in the compact "
+                    + "popup, and open the full chat whenever you want.",
+                    17, FG, false));
+            body.addView(glassText("A few quick questions, then sign "
+                    + "in to muse.ai in the panel. Everything here can "
+                    + "be changed later in Settings.", 16, MUTED, false));
+            showGlassSheet("Welcome to Muse Quest", dots, body,
+                    "Continue", () -> showOnboarding(2),
+                    null, null, false);
+        } else if (step == 2) {
+            LinearLayout body = glassBody();
+            body.addView(glassText("It'll be used on the Call button, "
+                    + "captions, and the wake phrase \u201cHey, <name>\u201d. "
+                    + "Leave it blank to just use \u201cMuse\u201d. "
+                    + "\u201cHey, Muse\u201d always works as a fallback.",
+                    16, MUTED, false));
+            EditText input = glassInput("Muse",
+                    MuseName.isSet(this) ? museName() : "");
+            body.addView(input);
+            EditText pron = glassInput(
+                    "Wake pronunciation (optional, e.g. soods)",
+                    MuseName.pronunciation(this));
+            body.addView(pron);
+            showGlassSheet("What's your Muse's name?", dots, body,
+                    "Continue", () -> {
+                        applyMuseName(input.getText().toString(),
+                                pron.getText().toString());
+                        showOnboarding(3);
+                    },
+                    "Skip", () -> {
+                        applyMuseName("", "");
+                        showOnboarding(3);
+                    }, false);
+        } else if (step == 3) {
+            if (onboardingAppearance == null)
+                onboardingAppearance = prefs.getString("appearance", "Dark");
+            LinearLayout body = glassBody();
+            body.addView(buildAppearanceCards(onboardingAppearance,
+                    mode -> {
+                        onboardingAppearance = mode;
+                        showOnboarding(3);
+                    }));
+            body.addView(glassText("Pick how Muse Quest looks. You "
+                    + "can change this any time in Settings.",
+                    16, MUTED, false));
+            showGlassSheet("Light or Dark?", dots, body,
+                    "Continue", () -> {
+                        String mode = onboardingAppearance;
+                        boolean changed = mode != null
+                                && !mode.equals(prefs.getString(
+                                        "appearance", "Dark"));
+                        prefs.edit().putString("appearance", mode)
+                                .putBoolean("appearancePending", false)
+                                .putInt("onboardingStep", 4).apply();
+                        if (changed) recreate();
+                        else showOnboarding(4);
+                    },
+                    "Back", () -> showOnboarding(2), false);
+        } else if (step == 4) {
+            LinearLayout body = glassBody();
+            body.addView(glassText("These defaults are on. Turn any "
+                    + "of them off now, or change them later in "
+                    + "Settings.", 16, MUTED, false));
+            glassToggle(body, "Wake listening on launch",
+                    "Listen for \u201cHey, " + museName() + "\u201d when "
+                            + "the app opens",
+                    prefs.getBoolean("wakeOnLaunch", true), next -> {
+                        prefs.edit().putBoolean("wakeOnLaunch", next).apply();
+                        showOnboarding(4);
+                    });
+            glassToggle(body, "Captions",
+                    "Live captions pulled from the web app",
+                    subsMode != 2, next -> {
+                        subsMode = next ? 1 : 2;
+                        prefs.edit().putInt("subsMode", subsMode).apply();
+                        refreshHorizonButtons();
+                        refreshCaptionCards();
+                        showOnboarding(4);
+                    });
+            glassToggle(body, "Auto hang-up watchdog",
+                    "Force-end a call that stays stuck 5 seconds "
+                            + "after hang-up",
+                    hangupWatchdogEnabled(), next -> {
+                        prefs.edit().putBoolean("hangupWatchdog", next)
+                                .apply();
+                        showOnboarding(4);
+                    });
+            showGlassSheet("Default settings", dots, body,
+                    "Continue", () -> showOnboarding(5),
+                    "Back", () -> showOnboarding(3), false);
+        } else {
+            LinearLayout body = glassBody();
+            body.addView(glassText("Say \u201cHey, " + museName()
+                    + "\u201d to call, or tap the big Call button. "
+                    + "Sign in to muse.ai in the panel to get started.",
+                    17, FG, false));
+            body.addView(glassText("Name: " + museName()
+                    + "\nAppearance: "
+                    + prefs.getString("appearance", "Dark")
+                    + "\nWake on launch: "
+                    + (prefs.getBoolean("wakeOnLaunch", true) ? "On" : "Off")
+                    + "\nCaptions: " + (subsMode != 2 ? "On" : "Off")
+                    + "\nAuto hang-up watchdog: "
+                    + (hangupWatchdogEnabled() ? "On" : "Off"),
+                    16, MUTED, false));
+            showGlassSheet("You're set", dots, body,
+                    "Start", () -> {
+                        prefs.edit().putBoolean("onboardingDone", true)
+                                .putBoolean("appearancePending", false)
+                                .remove("onboardingStep").apply();
+                        showBubble("Say \u201cHey, " + museName()
+                                + "\u201d to call.", 6000);
+                        if (prefs.getBoolean("wakeOnLaunch", true)) {
+                            chooseVoiceMode(VoiceEngine.MODE_WAKE);
+                        }
+                    },
+                    "Back", () -> showOnboarding(4), false);
+        }
+    }
+
+    /** Beta17: glass Settings panel (see framework above). */
     private void showSettingsMenu() {
         boolean wakeOn = voice.getMode() == VoiceEngine.MODE_WAKE
                 || prefs.getInt("voiceMode", VoiceEngine.MODE_OFF)
                         == VoiceEngine.MODE_WAKE;
-        boolean autoSend = prefs.getBoolean("autoSend", true);
-        boolean betaChannel = betaChannelEnabled();
-        boolean wakeOnLaunch = prefs.getBoolean("wakeOnLaunch", true);
-        String pron = MuseName.pronunciation(this);
-        final String[] items = {
-                "Check for updates (" + (betaChannel ? "Beta" : "Stable")
-                        + " channel)",
-                "Beta channel: " + (betaChannel ? "On" : "Off"),
-                "Captions: " + (subsMode == 2 ? "Off" : "On"),
-                "Captions in chat view: " + (captionsInChatView ? "On" : "Off"),
-                "Muse name: " + museName(),
-                "Wake pronunciation: "
-                        + (pron.isEmpty() ? "(uses name)" : pron),
-                "Wake word (Hey, " + museName() + "): " + (wakeOn ? "On" : "Off"),
-                "Wake listening on launch: " + (wakeOnLaunch ? "On" : "Off"),
-                "Quick prompts\u2026",
-                "Accent color: " + prefs.getString("accent", "Blue"),
-                "Auto-send dictation: " + (autoSend ? "On" : "Off"),
-                "Open muse.ai in browser",
-        };
-        new AlertDialog.Builder(this)
-                // Version/channel in the title: AlertDialog cannot
-                // reliably show both a message and an item list.
-                .setTitle("Settings \u2014 Muse Quest " + currentVersionName()
-                        + " \u2022 " + (betaChannel ? "Beta" : "Stable"))
-                .setItems(items, (dialog, which) -> {
-                    switch (which) {
-                        case 0: checkForUpdates(); break;
-                        case 1: {
-                            boolean next = !betaChannelEnabled();
-                            prefs.edit().putBoolean("betaChannel", next).apply();
-                            showBubble("Beta channel " + (next ? "on" : "off")
-                                    + ". Check for updates will use the "
-                                    + (next ? "Beta" : "Stable")
-                                    + " channel. Nothing downloads until "
-                                    + "you tap Update.", 7000);
-                            showSettingsMenu();
-                            break;
-                        }
-                        case 2: cycleSubs(); break;
-                        case 3: {
-                            captionsInChatView = !captionsInChatView;
-                            prefs.edit().putBoolean("captionsInChatView",
-                                    captionsInChatView).apply();
-                            refreshCaptionCards();
-                            showBubble("Captions in chat view "
-                                    + (captionsInChatView ? "on" : "off")
-                                    + ". Compact popup captions are unchanged"
-                                    + (captionsInChatView && subsMode == 2
-                                            ? "; turn Captions on to see them."
-                                            : "."), 5000);
-                            showSettingsMenu();
-                            break;
-                        }
-                        case 4: showMuseNameDialog(false); break;
-                        case 5: showPronunciationDialog(); break;
-                        case 6: cycleVoiceMode(); break;
-                        case 7: {
-                            boolean next = !prefs.getBoolean(
-                                    "wakeOnLaunch", true);
-                            prefs.edit().putBoolean("wakeOnLaunch", next)
-                                    .apply();
-                            if (next) {
-                                chooseVoiceMode(VoiceEngine.MODE_WAKE);
-                            } else {
-                                showBubble("Wake listening on launch off. "
-                                        + "Current listening is unchanged.",
-                                        5000);
-                            }
-                            showSettingsMenu();
-                            break;
-                        }
-                        case 8: showQuickPromptDialog(); break;
-                        case 9: showAccentDialog(); break;
-                        case 10: {
-                            boolean next = !prefs.getBoolean("autoSend", true);
-                            prefs.edit().putBoolean("autoSend", next).apply();
-                            if (autoSendBox != null) autoSendBox.setChecked(next);
-                            showBubble("Auto-send dictation "
-                                    + (next ? "on" : "off"), 3500);
-                            break;
-                        }
-                        case 11: openInBrowser(); break;
-                        default: break;
-                    }
-                })
-                .setNegativeButton("Close", null)
-                .show();
-    }
+        LinearLayout body = glassBody();
 
+        glassSection(body, "Updates");
+        glassRow(body, "Check for updates",
+                (betaChannelEnabled() ? "Beta" : "Stable") + " channel",
+                () -> { closeGlassSheet(); checkForUpdates(); });
+        glassToggle(body, "Beta channel",
+                "Get beta prereleases in the updater",
+                betaChannelEnabled(), next -> {
+                    prefs.edit().putBoolean("betaChannel", next).apply();
+                    showBubble("Beta channel " + (next ? "on" : "off")
+                            + ". Nothing downloads until you tap Update.",
+                            6000);
+                    showSettingsMenu();
+                });
+
+        glassSection(body, "Captions");
+        glassToggle(body, "Captions",
+                "Live captions pulled from the web app",
+                subsMode != 2, next -> { cycleSubs(); showSettingsMenu(); });
+        glassToggle(body, "Captions in chat view",
+                "Caption dock under the full chat (compact popup "
+                        + "captions are unchanged)",
+                captionsInChatView, next -> {
+                    captionsInChatView = next;
+                    prefs.edit().putBoolean("captionsInChatView", next)
+                            .apply();
+                    refreshCaptionCards();
+                    showSettingsMenu();
+                });
+        glassRow(body, "Caption text size",
+                captionTextSize() == 16 ? "Small"
+                        : captionTextSize() == 23 ? "Large" : "Medium",
+                () -> {
+                    int cur = captionTextSize();
+                    int next = cur == 16 ? 19 : cur == 19 ? 23 : 16;
+                    prefs.edit().putInt("captionTextSize", next).apply();
+                    refreshCaptionCards();
+                    showSettingsMenu();
+                });
+
+        glassSection(body, "Your Muse");
+        glassRow(body, "Muse name", museName(),
+                () -> showMuseNameDialog(false));
+        String pron = MuseName.pronunciation(this);
+        glassRow(body, "Wake pronunciation",
+                pron.isEmpty() ? "(uses name)" : pron,
+                () -> showPronunciationDialog());
+        glassToggle(body, "Wake word (Hey, " + museName() + ")",
+                "Listen for the wake phrase",
+                wakeOn, next -> { cycleVoiceMode(); showSettingsMenu(); });
+        glassToggle(body, "Wake listening on launch", null,
+                prefs.getBoolean("wakeOnLaunch", true), next -> {
+                    prefs.edit().putBoolean("wakeOnLaunch", next).apply();
+                    if (next) chooseVoiceMode(VoiceEngine.MODE_WAKE);
+                    showSettingsMenu();
+                });
+        glassRow(body, "Test wake word", null,
+                () -> showWakeTestDialog());
+
+        glassSection(body, "Calls");
+        glassToggle(body, "Auto hang-up watchdog",
+                "Force-end a call stuck 5 seconds after hang-up",
+                hangupWatchdogEnabled(), next -> {
+                    prefs.edit().putBoolean("hangupWatchdog", next).apply();
+                    showBubble("Auto hang-up watchdog "
+                            + (next ? "on" : "off"), 4000);
+                    showSettingsMenu();
+                });
+        glassToggle(body, "Auto-send dictation",
+                "Send dictated text after 2 seconds",
+                prefs.getBoolean("autoSend", true), next -> {
+                    prefs.edit().putBoolean("autoSend", next).apply();
+                    refreshAutoSendButtons();
+                    showSettingsMenu();
+                });
+
+        glassSection(body, "Appearance");
+        glassRow(body, "Appearance",
+                prefs.getString("appearance", "Dark"),
+                () -> showAppearanceDialog(false));
+        glassRow(body, "Accent color", prefs.getString("accent", "Blue"),
+                () -> showAccentDialog());
+        glassToggle(body, "Battery + clock", null,
+                prefs.getBoolean("showClockBattery", true), next -> {
+                    prefs.edit().putBoolean("showClockBattery", next)
+                            .apply();
+                    refreshClockBattery();
+                    showSettingsMenu();
+                });
+
+        // Quick prompts: hidden feature, Settings only (Mickey).
+        glassSection(body, "More");
+        glassToggle(body, "Quick prompts",
+                "One-tap prompt buttons in the panel",
+                quickPromptsEnabled(), next -> {
+                    prefs.edit().putBoolean("quickPromptsEnabled", next)
+                            .apply();
+                    refreshQuickPrompts();
+                    showSettingsMenu();
+                });
+        glassRow(body, "Edit quick prompts", null,
+                () -> showQuickPromptDialog());
+        glassRow(body, "Open muse.ai in browser", null,
+                () -> { closeGlassSheet(); openInBrowser(); });
+
+        showGlassSheet("Settings",
+                "Muse Quest " + currentVersionName() + " \u2022 "
+                        + (betaChannelEnabled() ? "Beta" : "Stable")
+                        + " channel",
+                body, "Close", null, null, null, true);
+    }
     private void cycleSubs() {
         subsMode = subsMode == 2 ? 1 : 2;
         prefs.edit().putInt("subsMode", subsMode).apply();
@@ -1554,13 +2441,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         enterCameraMode();
     }
 
-    private void resizePanel(int wDp, int hDp) {
-        try {
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.width = dp(wDp); lp.height = dp(hDp);
-            getWindow().setAttributes(lp);
-        } catch (Exception ignored) {}
-    }
+    // Beta14: never set an exact window size -- Horizon owns the
+    // panel geometry and an exact size clips on shrink. Kept as a
+    // no-op so no caller can reintroduce the Beta11 bug.
+    private void resizePanel(int wDp, int hDp) {}
     private void enterCameraMode() {
         cameraMode = true;
         // v3.5 correccion Z: SIN redimensionar; reticula al tamano actual
@@ -1798,7 +2682,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private void forceSendSoon() {
         // En modo cámara el envío no depende del checkbox de dictado
         ui.postDelayed(() -> {
-            if (!autoSendBox.isChecked()) sendInWeb();
+            if (!autoSendEnabled()) sendInWeb();
         }, 2600);
     }
 
@@ -1948,9 +2832,16 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         b.setTextColor(FG);
         b.setAllCaps(false);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        b.setBackground(rounded(SURFACE_2, 24, STROKE));
-        b.setMinHeight(dp(56));
-        b.setPadding(dp(14), dp(10), dp(14), dp(10));
+        b.setBackground(rounded(SURFACE_2, 28, STROKE)); // Beta17: pill/oval, same as every other button
+        // Beta13: no theme minimums -- weighted buttons must be
+        // able to shrink below their text instead of clipping.
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
         b.setOnClickListener(click);
         return b;
     }
@@ -1961,6 +2852,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     private void setFairyMode(boolean on) {
         fairyMode = on;
+        prefs.edit().putBoolean("panelCompact", on).apply();
         applyFairyMode();
     }
 
@@ -2022,7 +2914,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     private void styleButton(Button b, int color) {
-        if (b != null) b.setBackground(rounded(color, 24, STROKE));
+        if (b != null) b.setBackground(rounded(color, 28, STROKE)); // Beta17 pill
     }
 
     private void refreshVoiceButtons() {
@@ -2032,10 +2924,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (btnWake != null) {
             btnWake.setText(wakeOn ? "Wake: On" : "Wake: Off");
             styleButton(btnWake, wakeOn ? Color.rgb(0x0F, 0x76, 0x6E) : SURFACE_2);
+            btnWake.setTextColor(wakeOn ? Color.WHITE : FG);
         }
         if (btnCompactWake != null) {
             btnCompactWake.setText(wakeOn ? "Wake: On" : "Wake: Off");
             styleButton(btnCompactWake, wakeOn ? Color.rgb(0x0F, 0x76, 0x6E) : SURFACE_2);
+            btnCompactWake.setTextColor(wakeOn ? Color.WHITE : FG);
         }
         String callLabel = callActive ? "Hang up" : callStarting ? "Calling…" : "Call " + museName();
         if (btnOpen != null) {
@@ -2052,10 +2946,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (btnDictate != null) {
             btnDictate.setText(dictating ? "Finish" : "Dictate");
             styleButton(btnDictate, dictating ? RED : SURFACE_2);
+            btnDictate.setTextColor(dictating ? Color.WHITE : FG);
         }
         for (Button b : new Button[]{btnMute, btnCompactMute}) {
             if (b == null) continue;
-            b.setText(micMuted ? "Unmute" : "Mute");
+            b.setText(micMuted ? "Muted" : "Mute"); // Beta17: fits 1/8-width button; red = muted
             b.setContentDescription(micMuted
                     ? "Unmute microphone in call" : "Mute microphone in call");
             styleButton(b, micMuted ? RED : SURFACE_2);
@@ -2147,6 +3042,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     @Override public void onWake() {
+        if (testingWake) {
+            testingWake = false;
+            if (wakeTestHeard != null) wakeTestHeard.setText(
+                    "\u2713 Heard \u201cHey, " + museName()
+                            + "\u201d \u2014 wake word works!");
+            // Keep listening for the real thing.
+            chooseVoiceMode(VoiceEngine.MODE_WAKE);
+            return;
+        }
         // No app beep (beta4): muse.ai plays its own call-start sound.
         fairy.flash();
         showBubble("Heard you! Calling you…", 6000);
@@ -2164,7 +3068,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     @Override public void onPartial(String text) {
-        if (cameraMode) {
+        if (testingWake && wakeTestHeard != null && text != null
+                && !text.trim().isEmpty()) {
+            wakeTestHeard.setText("Heard: \u201c" + text.trim() + "\u201d");
+        } else if (cameraMode) {
             if (camHint != null) camHint.setText("\"" + text + "…\"");
         } else if (dictating) showCaption("YOU", text + "…", false);
     }
@@ -2297,6 +3204,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     private void startCall() {
         if (callActive || callStarting) return;
+        hangupGeneration++; // a new call cancels any old watchdog
+        if (hangupWatchdog != null) ui.removeCallbacks(hangupWatchdog);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             prefs.edit().putInt("voiceMode", VoiceEngine.MODE_WAKE).apply();
@@ -2353,24 +3262,33 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     private Runnable callStatePoll;
+    // Beta16 hang-up watchdog (Mickey): if a hang-up was requested
+    // (tap / hang-up phrase) or the remote side ended the call and
+    // the web call is STILL live 5 seconds later, force-end it
+    // locally. Never armed by mute or a normal call.
+    private Runnable hangupWatchdog;
+    private int hangupGeneration = 0;
     private int callMissingChecks = 0;
     private int callBlankChecks = 0;
+    private boolean seenCallUi = false;
+    private int callUiGoneChecks = 0;
+    private int callDiscChecks = 0;
     private long callStartedAt = 0;
     private boolean callStatePolling = false;
 
     private static final String CALL_HOOK_JS =
         "(function(){try{var "
-        +"h=window.__mqCallHook;if(!h){h=window.__mqCallHook={streams:[],pcs:[],endedAt:0};}if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&!navigator.mediaDevices.__mqWrapped){var"
+        +"h=window.__mqCallHook;if(!h){h=window.__mqCallHook={streams:[],pcs:[],endedAt:0,disconnectedAt:0};}if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&!navigator.mediaDevices.__mqWrapped){var"
         +" "
         +"orig=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=function(c){return"
         +" "
-        +"orig(c).then(function(stream){h.streams.push(stream);h.endedAt=0;stream.getTracks().forEach(function(t){t.addEventListener('ended',function(){var"
+        +"orig(c).then(function(stream){h.streams.push(stream);h.endedAt=0;h.disconnectedAt=0;stream.getTracks().forEach(function(t){t.addEventListener('ended',function(){var"
         +" live=h.streams.some(function(st){return st.getTracks().some(function(x){return "
         +"x.readyState==='live';});});if(!live)h.endedAt=Date.now();});});return "
         +"stream;});};navigator.mediaDevices.__mqWrapped=true;}if(window.RTCPeerConnection&&!window.__mqRtcWrapped){var"
         +" Orig=window.RTCPeerConnection;var Wrapped=function(cfg){var pc=new "
         +"Orig(cfg);h.pcs.push(pc);var "
-        +"check=function(){if(pc.connectionState==='closed'||pc.connectionState==='failed'||pc.iceConnectionState==='closed'||pc.iceConnectionState==='failed')h.endedAt=Date.now();};pc.addEventListener('connectionstatechange',check);pc.addEventListener('iceconnectionstatechange',check);return"
+        +"check=function(){var cs=pc.connectionState,is=pc.iceConnectionState;if(cs==='closed'||cs==='failed'||is==='closed'||is==='failed')h.endedAt=Date.now();else if(cs==='disconnected'||is==='disconnected'){if(!h.disconnectedAt)h.disconnectedAt=Date.now();}else if(cs==='connected'||is==='connected'||is==='completed')h.disconnectedAt=0;};pc.addEventListener('connectionstatechange',check);pc.addEventListener('iceconnectionstatechange',check);try{var oc=pc.close.bind(pc);pc.close=function(){h.endedAt=Date.now();return oc();};}catch(e){}return"
         +" "
         +"pc;};Wrapped.prototype=Orig.prototype;try{Object.setPrototypeOf(Wrapped,Orig);}catch(e){}window.RTCPeerConnection=Wrapped;window.__mqRtcWrapped=true;}return"
         +" 'hooked';}catch(e){return 'err';}})()";
@@ -2404,10 +3322,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"h=window.__mqCallHook||{streams:[],pcs:[],endedAt:0};var "
         +"hookLive=h.streams.some(function(st){return st.getTracks().some(function(x){return "
         +"x.readyState==='live';});})||h.pcs.some(function(pc){return "
-        +"pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking';});return"
-        +" "
-        +"var aLive=0,aOff=0;h.streams.forEach(function(st){st.getAudioTracks().forEach(function(t){if(t.readyState==='live'){aLive++;if(!t.enabled)aOff++;}});});return "
-        +"JSON.stringify({end:end,mute:mute,start:start,composer:composer,callUi:callUi,endedText:endedText,hookEnded:!!h.endedAt&&!hookLive,hookLive:hookLive,trackMuted:aLive>0&&aOff===aLive,audioLive:aLive});}catch(e){return"
+        +"pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking';});var "
+        +"pcDisc=h.pcs.length>0&&!h.pcs.some(function(pc){return pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking'||pc.iceConnectionState==='completed';})&&h.pcs.some(function(pc){return pc.connectionState==='disconnected'||pc.iceConnectionState==='disconnected';});var "
+        +"aLive=0,aOff=0;h.streams.forEach(function(st){st.getAudioTracks().forEach(function(t){if(t.readyState==='live'){aLive++;if(!t.enabled)aOff++;}});});return "
+        +"JSON.stringify({end:end,mute:mute,start:start,composer:composer,callUi:callUi,endedText:endedText,hookEnded:!!h.endedAt&&!hookLive,hookLive:hookLive,pcDisc:pcDisc,discMs:h.disconnectedAt?Date.now()-h.disconnectedAt:0,trackMuted:aLive>0&&aOff===aLive,audioLive:aLive});}catch(e){return"
         +" JSON.stringify({err:true});}})()";
 
     /** Wrap getUserMedia / RTCPeerConnection so a remote hangup (your Muse
@@ -2423,7 +3341,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private void resetCallHook() {
         try {
             web.evaluateJavascript("(function(){try{var h="
-                    + "window.__mqCallHook;if(h)h.endedAt=0;"
+                    + "window.__mqCallHook;if(h){h.endedAt=0;h.disconnectedAt=0;}"
                     + "return 'ok';}catch(e){return 'err';}})()", null);
         } catch (Exception ignored) {}
     }
@@ -2452,6 +3370,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         callStatePolling = true;
         callMissingChecks = 0;
         callBlankChecks = 0;
+        seenCallUi = false;
+        callUiGoneChecks = 0;
+        callDiscChecks = 0;
         callStartedAt = System.currentTimeMillis();
         installCallHooks();
         callStatePoll = new Runnable() {
@@ -2464,7 +3385,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                                 .getString("v");
                         JSONObject st = new JSONObject(json);
                         if (st.optBoolean("err")) {
-                            ui.postDelayed(this, 2000);
+                            ui.postDelayed(this, 1000);
                             return;
                         }
                         // Sync Mute button with real track state
@@ -2475,37 +3396,59 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             refreshVoiceButtons();
                             updateMicStatus();
                         }
-                        boolean inCall = st.optBoolean("end")
+                        boolean domCallUi = st.optBoolean("end")
                                 || st.optBoolean("mute")
-                                || st.optBoolean("callUi")
+                                || st.optBoolean("callUi");
+                        if (domCallUi) seenCallUi = true;
+                        boolean inCall = domCallUi
                                 || st.optBoolean("hookLive");
                         boolean strongEnded = st.optBoolean("endedText")
                                 || st.optBoolean("hookEnded");
                         boolean idleUi = st.optBoolean("start")
                                 || st.optBoolean("composer");
                         long age = System.currentTimeMillis() - callStartedAt;
-                        if (inCall && !strongEnded) {
+                        // Beta12: call UI we actually saw is gone and the
+                        // start-call button is back = remote hangup, even
+                        // if the site left the mic track live (hookLive).
+                        // 3 consecutive 1s checks; mute keeps domCallUi,
+                        // so muting can never trip this.
+                        if (seenCallUi && !domCallUi
+                                && st.optBoolean("start") && age > 8000) {
+                            if (++callUiGoneChecks >= 3)
+                                callMissingChecks += 2;
+                        } else callUiGoneChecks = 0;
+                        // Sustained WebRTC disconnect (can recover, so
+                        // require 6s in JS + no DOM call UI / idle back).
+                        if (st.optBoolean("pcDisc")
+                                && st.optLong("discMs") > 6000
+                                && (!domCallUi || idleUi) && age > 8000) {
+                            if (++callDiscChecks >= 3)
+                                callMissingChecks += 2;
+                        } else callDiscChecks = 0;
+                        if (strongEnded && age > 3000) {
+                            callMissingChecks += 2;
+                        } else if (inCall && callUiGoneChecks == 0
+                                && callDiscChecks == 0) {
                             callMissingChecks = 0;
                             callBlankChecks = 0;
-                        } else if (strongEnded && age > 3000) {
-                            callMissingChecks += 2;
                         } else if (!inCall && idleUi && age > 6000) {
                             callMissingChecks++;
                             callBlankChecks = 0;
                         } else if (!inCall && !idleUi && age > 30000) {
-                            if (++callBlankChecks >= 5) callMissingChecks += 2;
+                            if (++callBlankChecks >= 10)
+                                callMissingChecks += 2;
                         }
                         if (callMissingChecks >= 2 && callActive) {
                             handleRemoteCallEnded();
                             return;
                         }
                     } catch (Exception ignored) {}
-                    if (callActive) ui.postDelayed(this, 2000);
+                    if (callActive) ui.postDelayed(this, 1000);
                     else callStatePolling = false;
                 });
             }
         };
-        ui.postDelayed(callStatePoll, 2000);
+        ui.postDelayed(callStatePoll, 1000);
     }
 
     /** The web call ended without the user tapping Hang up (e.g. their Muse
@@ -2525,6 +3468,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 "Call ended. Say \u201cHey, " + museName() + "\u201d for another.", false);
         restoreWake();
         updateMicStatus();
+        // Beta16 watchdog: remote hang-up expected -- if the web
+        // call somehow stays live, force-end it after 5 seconds.
+        armHangupWatchdog();
     }
 
     private void hangupCall() {
@@ -2546,8 +3492,97 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 showBubble("Call ended. Say \"Hey, " + museName() + "\" for another.", 6000);
             }
         });
-        restoreWake();
         updateMicStatus();
+        // Beta16 watchdog (Mickey): hang-up requested. Wake resumes
+        // once the web call is confirmed over; if it is still live
+        // after 5 seconds the app force-ends it (see below).
+        if (was) armHangupWatchdog();
+        else restoreWake();
+    }
+
+    /** Beta16 hang-up watchdog. Polls the web call state each
+     *  second after a hang-up request / remote hang-up. Confirmed
+     *  over -> resume wake listening. Still live at 5 seconds ->
+     *  click muse.ai's end-call control again, close every peer
+     *  connection, stop every mic track, reset to not-in-call and
+     *  resume wake listening. A new call (generation change)
+     *  cancels it, so it can never kill a fresh call, and it is
+     *  never armed during a normal or muted call. */
+    /** Beta17 (Mickey): Settings toggle, default ON. Off = the
+     *  watchdog never force-ends a stuck call after 5 seconds
+     *  (it still notices a real hang-up and resumes wake). */
+    private boolean hangupWatchdogEnabled() {
+        return prefs.getBoolean("hangupWatchdog", true);
+    }
+
+    private void armHangupWatchdog() {
+        final int gen = ++hangupGeneration;
+        final long armedAt = System.currentTimeMillis();
+        if (hangupWatchdog != null) ui.removeCallbacks(hangupWatchdog);
+        hangupWatchdog = new Runnable() {
+            @Override public void run() {
+                if (gen != hangupGeneration || callActive
+                        || callStarting) return;
+                web.evaluateJavascript(CALL_STATE_JS, value -> {
+                    if (gen != hangupGeneration || callActive
+                            || callStarting) return;
+                    boolean live = true;
+                    try {
+                        String json = new JSONObject(
+                                "{\"v\":" + value + "}").getString("v");
+                        JSONObject st = new JSONObject(json);
+                        live = st.optBoolean("end")
+                                || st.optBoolean("mute")
+                                || st.optBoolean("callUi")
+                                || st.optBoolean("hookLive");
+                        if (st.optBoolean("endedText")
+                                || st.optBoolean("hookEnded"))
+                            live = false;
+                    } catch (Exception ignored) {}
+                    long waited = System.currentTimeMillis() - armedAt;
+                    if (!live) {
+                        restoreWake();
+                        updateMicStatus();
+                        return;
+                    }
+                    if (waited < 5000) {
+                        ui.postDelayed(this, 1000);
+                        return;
+                    }
+                    if (!hangupWatchdogEnabled()) {
+                        // Beta17: watchdog off in Settings -- never
+                        // force-end. Keep watching so wake resumes
+                        // when the call really does end.
+                        ui.postDelayed(this, 1000);
+                        return;
+                    }
+                    // 5 seconds and still in a call: force-end it.
+                    web.evaluateJavascript(callButtonJs(false), null);
+                    web.evaluateJavascript(
+                        "(function(){try{var h=window.__mqCallHook;"
+                        + "if(h){h.pcs.forEach(function(pc){try{pc.close();}"
+                        + "catch(e){}});h.streams.forEach(function(st){"
+                        + "st.getTracks().forEach(function(t){try{t.stop();}"
+                        + "catch(e){}});});h.endedAt=Date.now();}"
+                        + "return 'forced';}catch(e){return 'err';}})()",
+                        null);
+                    micMuted = false;
+                    callActive = false;
+                    callStarting = false;
+                    thinking = false;
+                    callStatePolling = false;
+                    if (callStatePoll != null)
+                        ui.removeCallbacks(callStatePoll);
+                    restoreWebAvatar();
+                    showBubble("Call force-ended after 5 seconds. Say \""
+                            + "Hey, " + museName() + "\" for another.", 7000);
+                    showCaption("SYSTEM", "Call ended.", false);
+                    restoreWake();
+                    updateMicStatus();
+                });
+            }
+        };
+        ui.postDelayed(hangupWatchdog, 1000);
     }
 
     private void startHangupWatch() {
@@ -2635,7 +3670,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 if (forceSend) {
                     // Quick prompt: send now (composer filled ok).
                     ui.postDelayed(this::sendInWeb, 700);
-                } else if (autoSendBox.isChecked()) startSendCountdown();
+                } else if (autoSendEnabled()) startSendCountdown();
             } else {
                 showBubble("\"" + text + "\"\nCan't find the text box: open Chat and paste or copy it.", 9000);
             }
@@ -2747,9 +3782,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         b.setAllCaps(false);
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setContentDescription(desc);
-        b.setBackground(rounded(SURFACE_2, 18, STROKE));
-        b.setMinWidth(dp(56));
-        b.setMinHeight(dp(52));
+        b.setBackground(rounded(SURFACE_2, 28, STROKE)); // Beta17: was 18 (squarish) -- now pill/oval like the rest
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setSingleLine(true);
+        b.setPadding(dp(4), dp(4), dp(4), dp(4));
         b.setOnClickListener(click);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(52));
         lp.leftMargin = dp(6);
@@ -2798,7 +3837,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         b.setText(text);
         b.setTextSize(19);
         b.setTextColor(FG);
-        b.setBackground(rounded(GREEN, 20, STROKE));
+        b.setBackground(rounded(GREEN, 28, STROKE));
         b.setTextColor(Color.rgb(0x06, 0x2E, 0x22));
         b.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
         return b;
@@ -2806,6 +3845,19 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     private void hideError() {
         if (errorBox != null) errorBox.setVisibility(View.GONE);
+    }
+
+    private void scheduleReconnect(WebView view) {
+        reconnectAttempts++;
+        long delay = reconnectAttempts == 1 ? 5000
+                : reconnectAttempts == 2 ? 15000 : 30000;
+        showBubble("Connection dropped \u2014 reconnecting\u2026", 5000);
+        ui.postDelayed(() -> {
+            if (!callActive && !callStarting && !isFinishing()) {
+                hideError();
+                view.reload();
+            }
+        }, delay);
     }
 
     private void setupWebView() {
@@ -2865,14 +3917,28 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();
+                reconnectAttempts = 0;
                 installCallHooks();
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view,
+                    android.webkit.RenderProcessGoneDetail detail) {
+                if (!callActive && !callStarting) scheduleReconnect(view);
+                return true;
             }
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
                 if (req.isForMainFrame()) {
                     progress.setVisibility(View.INVISIBLE);
-                    errorBox.setVisibility(View.VISIBLE);
+                    // Beta11 auto-reconnect; never reload mid-call.
+                    if (!callActive && !callStarting
+                            && reconnectAttempts < 3) {
+                        scheduleReconnect(view);
+                    } else {
+                        errorBox.setVisibility(View.VISIBLE);
+                    }
                 }
             }
         });
@@ -3084,7 +4150,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "5.0-beta10";
+            return "1.0";
         }
     }
 
@@ -3094,14 +4160,26 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             return android.os.Build.VERSION.SDK_INT >= 28
                     ? info.getLongVersionCode() : info.versionCode;
         } catch (Exception e) {
-            return 23;
+            return 29;
         }
     }
 
-    /** Compare dotted versions; a release outranks its beta (5.0 > 5.0-beta9). */
+    /**
+     * Compare dotted versions; a release outranks its beta
+     * (1.0 > 1.0-beta12). Legacy pre-rename tags 5.0-betaN are the
+     * same builds as 1.0-betaN, so normalize them first; otherwise
+     * an old v5.0-beta10 release would outrank every 1.0 build and
+     * the beta channel would keep offering the old release.
+     */
+    static String normalizeVersion(String v) {
+        String s = v.trim().replaceFirst("^[vV]", "");
+        if (s.matches("5\\.0-beta\\d+")) return "1.0" + s.substring(3);
+        return s;
+    }
+
     static int compareVersions(String a, String b) {
-        String[] pa = a.replaceFirst("^[vV]", "").split("[-+]", 2);
-        String[] pb = b.replaceFirst("^[vV]", "").split("[-+]", 2);
+        String[] pa = normalizeVersion(a).split("[-+]", 2);
+        String[] pb = normalizeVersion(b).split("[-+]", 2);
         String[] na = pa[0].split("\\.");
         String[] nb = pb[0].split("\\.");
         int len = Math.max(na.length, nb.length);
@@ -3134,17 +4212,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     /**
-     * Beta channel preference. Persisted once toggled; before that, a
-     * beta/alpha/rc build defaults to the Beta channel and a stable
-     * build defaults to Stable, so testers keep getting betas.
+     * Beta channel preference. Hardcoded default OFF for every build,
+     * including beta builds: users opt in themselves via the Settings
+     * toggle (not shown in onboarding). An explicit existing choice is
+     * preserved on upgrade.
      */
     private boolean betaChannelEnabled() {
-        if (prefs.contains("betaChannel")) {
-            return prefs.getBoolean("betaChannel", false);
-        }
-        String v = currentVersionName().toLowerCase();
-        return v.contains("-beta") || v.contains("-alpha")
-                || v.contains("-rc");
+        return prefs.getBoolean("betaChannel", false);
     }
 
     private static JSONObject apkAssetOf(JSONObject release) {
@@ -3246,20 +4320,20 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     updateBusy = false;
                     String shortNotes = notes.length() > 700
                             ? notes.substring(0, 700) + "\u2026" : notes;
-                    new AlertDialog.Builder(this)
-                            .setTitle("Update available: " + tag)
-                            .setMessage("Installed: " + current
-                                    + "\nChannel: " + channel
-                                    + (prerelease ? " (prerelease)" : "")
-                                    + "\n\n"
-                                    + (shortNotes.isEmpty()
-                                            ? "A newer Muse Quest build is on GitHub Releases."
-                                            : shortNotes)
-                                    + "\n\nDownload happens only if you tap Update. "
-                                    + "Android will still ask you to confirm installation.")
-                            .setNegativeButton("Later", null)
-                            .setPositiveButton("Update", (d, w) -> downloadUpdate(chosen))
-                            .show();
+                    LinearLayout body = glassBody();
+                    body.addView(glassText("Installed: " + current
+                            + "\nChannel: " + channel
+                            + (prerelease ? " (prerelease)" : "")
+                            + "\n\n"
+                            + (shortNotes.isEmpty()
+                                    ? "A newer Muse Quest build is on GitHub Releases."
+                                    : shortNotes)
+                            + "\n\nDownload happens only if you tap Update. "
+                            + "Android will still ask you to confirm installation.",
+                            16, FG, false));
+                    showGlassSheet("Update available: " + tag, null, body,
+                            "Update", () -> downloadUpdate(chosen),
+                            "Later", null, true);
                 });
             } catch (java.io.FileNotFoundException e) {
                 ui.post(() -> {
@@ -3284,7 +4358,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(20000);
         conn.setRequestProperty("Accept", "application/vnd.github+json");
-        conn.setRequestProperty("User-Agent", "Muse-Quest-V5");
+        conn.setRequestProperty("User-Agent", "Muse-Quest");
         int code = conn.getResponseCode();
         if (code == 404) throw new java.io.FileNotFoundException(url);
         if (code < 200 || code >= 300) throw new java.io.IOException("HTTP " + code);
@@ -3327,7 +4401,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
                 conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "Muse-Quest-V5");
+                conn.setRequestProperty("User-Agent", "Muse-Quest");
                 int code = conn.getResponseCode();
                 if (code < 200 || code >= 300) throw new java.io.IOException("HTTP " + code);
                 try (java.io.InputStream in = conn.getInputStream();
@@ -3541,7 +4615,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     @Override
     public void onBackPressed() {
-        if (cameraMode) {
+        if (glassSheetShowing()) {
+            if (glassCancelable) closeGlassSheet();
+        } else if (cameraMode) {
             exitCameraMode();
         } else if (errorBox.getVisibility() == View.VISIBLE) {
             hideError();

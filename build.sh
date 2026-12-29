@@ -7,7 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TC="$ROOT/toolchain"
-OUT="${OUT:-$ROOT/../Muse-Quest.apk}"
+OUT="${OUT:-$ROOT/../your_files/Musse-Quest3.apk}"
 mkdir -p "$TC" "$ROOT/build" "$(dirname "$OUT")"
 
 if [ ! -x "$TC/jdk/bin/javac" ]; then

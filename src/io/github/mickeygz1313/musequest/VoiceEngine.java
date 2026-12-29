@@ -383,6 +383,13 @@ public class VoiceEngine {
                         ui.post(listener::onCameraPhrase);
                         return;
                     }
+                    if (mode == MODE_WAKE && partial != null
+                            && !partial.isEmpty()
+                            && !partial.equals(lastPartial)) {
+                        lastPartial = partial;
+                        String pp = partial;
+                        ui.post(() -> listener.onPartial(pp));
+                    }
                     boolean hit;
                     if (mode == MODE_WAKE) {
                         // Decoy latch: once this utterance names another

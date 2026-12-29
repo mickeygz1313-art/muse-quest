@@ -9,16 +9,6 @@ live captions, and offline wake-word access.
 > WebView, so it is your real Muse account, memory, and conversation —
 > not a separate assistant.
 
-## Download / Beta channel
-
-APK builds are published on the
-[Releases page](https://github.com/mickeygz1313-art/muse-quest/releases).
-Stable builds are normal releases; beta builds are marked
-**prerelease** (for example `v5.0-beta6`). To get betas in the app,
-enable Settings → **Beta channel**, then **Check for updates**.
-Sideloading with developer mode is required (SideQuest or adb),
-and you sign into muse.ai in the app on first launch.
-
 ## Credit / origin
 
 Muse Quest was originally based on **Musse Quest** by **Z**
@@ -26,7 +16,7 @@ Muse Quest was originally based on **Musse Quest** by **Z**
 https://github.com/z1-Ezz/musse-quest), an open-source Horizon OS panel
 app. The WebView wrapper, offline Vosk wake-word integration, camera
 path, and background wake service lineage come from that project; the
-V5 shell/UI, caption reader, call-state handling, settings, and
+shell/UI, caption reader, call-state handling, settings, and
 self-update channel were rebuilt for Muse Quest. The upstream MIT
 license is kept in [LICENSE](LICENSE) (© 2026 Z).
 
@@ -57,19 +47,37 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
   page, the app cannot invent it, and a closed/killed app has no
   caption source.
 - No app-generated call-start beep; muse.ai's own call noise plays.
-- **Mute** button up top in both compact and expanded views: mutes
+- **Hang-up watchdog:** if a hang-up (tap, phrase, or remote) has not
+  actually ended the web call within 5 seconds, the app force-ends it
+  locally (end-call control, peer connections closed, mic tracks
+  stopped), resets to idle, and resumes wake listening. It never
+  triggers during a normal or muted call.
+- Header tools up top in both views: **Auto-send** dictation toggle
+  (on/off, sends after 2 seconds), **CC**, **Settings**. (No Browser button — it confused people; opening in the Quest browser is still in Settings and on the load-error screen.)
+- **Mute** button right of the Call/Hang up button in both views (~1/8 width, red when muted): mutes
   your mic during a call without hanging up (red **Unmute** +
   "Muted" presence state while muted; resets on hangup).
 - **Wake listening on launch** (Settings, on by default) and a quiet
   update check on launch that only speaks up if an update exists.
-- Three editable **quick prompt** buttons (Settings → Quick
+- Three editable **quick prompt** buttons (Settings → Edit quick
   prompts) in compact and expanded views; one tap sends the prompt
-  into chat (not during a call). Blank hides a button.
+  into chat (not during a call). Blank hides a button. The
+  **Quick prompts** toggle (Settings) is off by default.
 - **Wake pronunciation** (Settings): how the name sounds for the
   wake phrase, separate from the display name; blank uses the name.
 - Tap the caption pill/dock for **recent captions** (this session).
 - **Accent color** picker (Settings): blue, purple, green, orange,
-  or pink glass tint on the plain black background.
+  or pink glass tint.
+- **Appearance: Light or Dark** (Settings). First-time setup asks
+  after the name step, with preview cards; existing installs keep
+  Dark until changed. Light is pale liquid glass with dark text,
+  accent tint preserved.
+- **Caption text size** (Settings: Small/Medium/Large),
+  **Battery + clock** in the header (Settings toggle, on by
+  default), **Test wake word** (Settings: shows the heard phrase,
+  no call started), auto-reconnect if muse.ai drops (never reloads
+  mid-call), and remembered compact/expanded mode + panel size
+  (Horizon OS owns panel geometry and may override the size).
 - "What am I seeing?" camera mode using the Horizon OS Passthrough
   Camera API (Quest 3/3S), with a MediaProjection fallback.
 
@@ -82,7 +90,11 @@ Settings contains **Check for updates** and a **Beta channel** toggle.
 - **Beta channel** (toggle on): checks the releases list, which
   includes prereleases, and offers the newest applicable build.
 
-Beta builds default the toggle on; stable builds default it off.
+**Activating beta:** the beta channel is **off by default** —
+including after the first stable release, and on beta builds too —
+and it is not offered during onboarding. To get beta prereleases
+ahead of stable, enable **Beta channel** yourself in Settings.
+An explicit choice is kept on upgrade.
 Toggling never downloads anything by itself. When an update is
 offered, the app downloads only after you tap Update, verifies the
 package name, a newer versionCode, the release size/SHA-256 digest
@@ -94,6 +106,26 @@ Beta back to Stable never downgrades.
 Release convention: stable releases are normal GitHub Releases;
 beta releases are marked **prerelease**. Every release bumps
 versionCode monotonically and is signed with the same key.
+
+First launch runs a short glass onboarding (Muse name, Light/Dark, default settings); Settings is an in-app glass panel. Quick prompts are a Settings-only option, off by default.
+
+Version naming: current stable is **Muse Quest 1.0**
+(`1.0`, tag `v1.0`), promoted from 1.0 Beta 17. Earlier betas were named
+`5.0-betaN`; the updater treats a legacy `5.0-betaN` tag as the same
+build as `1.0-betaN`, so old prereleases never outrank 1.0 builds.
+Note builds before this rename do not know that mapping, so anyone
+still on a `5.0-betaN` build should sideload Muse Quest 1.0
+once manually; after that, in-app updates work as usual.
+
+### Stable release
+
+The stable channel is the recommended download for most people:
+grab the newest non-prerelease APK from
+[Releases](https://github.com/mickeygz1313-art/muse-quest/releases),
+sideload it (developer mode required), sign into muse.ai, and set
+your Muse's name on first launch. Leave the **Beta channel** toggle
+off to stay on stable builds; turn it on only if you want prerelease
+betas (which may have rough edges) as soon as they are posted.
 
 ## Install
 
@@ -127,6 +159,15 @@ The app talks to muse.ai only (plus GitHub's API when you check for
 updates). Camera clips are captured only when you explicitly ask
 ("what am I seeing?") or tap the camera button, and are sent to your
 own Muse session. No analytics, no third-party trackers.
+
+## Issues / support
+
+If something goes wrong with a beta or stable release, email
+[sudsy@muse.ai](mailto:sudsy@muse.ai) with the subject line
+**Muse Quest issues**. Include the app version (shown at the top
+of the app, e.g. Muse Quest 1.0) and what happened.
+Support is best-effort and that inbox is not monitored promptly,
+so a reply may take a while.
 
 ## License
 
