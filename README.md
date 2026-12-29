@@ -166,7 +166,7 @@ If something goes wrong with a beta or stable release, email
 [sudsy@muse.ai](mailto:sudsy@muse.ai) with the subject line
 **Muse Quest issues**. Include the app version (shown at the top
 of the app, e.g. Muse Quest 1.0) and what happened.
-Support is best-effort and that inbox is not monitored promptly,
+Support is best-effort and that inbox is checked daily.
 so a reply may take a while.
 
 ## License
