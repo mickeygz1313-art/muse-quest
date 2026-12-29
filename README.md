@@ -178,12 +178,20 @@ updates). Camera clips are captured only when you explicitly ask
 ("what am I seeing?") or tap the camera button, and are sent to your
 own Muse session. No analytics, no third-party trackers.
 
-## Issues / support
+## Issues, feedback, and feature requests
 
-If something goes wrong with a beta or stable release, email
-[sudsy@muse.ai](mailto:sudsy@muse.ai) with the subject line
-**Muse Quest issues**. Include the app version (shown at the top
-of the app, e.g. Muse Quest 1.0) and what happened.
+Email [sudsy@muse.ai](mailto:sudsy@muse.ai) for any of these:
+
+- **Issues:** if something goes wrong with a beta or stable
+  release, use the subject line **Muse Quest issues**. Include
+  the app version (shown at the top of the app, e.g. Muse
+  Quest 1.0) and what happened.
+- **Feedback:** general feedback is welcome too — use the
+  subject line **Muse Quest feedback**.
+- **Feature requests:** want a new feature? Use the subject
+  line **Muse Quest feature request** and describe what you'd
+  like it to do.
+
 Support is best-effort and that inbox is not monitored promptly,
 so a reply may take a while.
 
