@@ -7,7 +7,7 @@ public class ProjectionService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        nm.createNotificationChannel(new NotificationChannel("musse-mr", "Suds seeing through", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("musse-mr", "Muse seeing through", NotificationManager.IMPORTANCE_LOW));
         Notification n = new Notification.Builder(this, "musse-mr")
             .setContentTitle("Musse").setContentText("Seeing through (shared MR screen)")
             .setSmallIcon(android.R.drawable.presence_video_online).build();

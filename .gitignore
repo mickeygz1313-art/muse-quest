@@ -7,6 +7,6 @@ signing/
 *.keystore
 keystore.pass
 local.properties
-# Bundled voice model zip is not committed; verify redistribution
+# Bundled voice model zip is not committed. Verify redistribution
 # terms first or download it at build/first run.
 assets/*.zip

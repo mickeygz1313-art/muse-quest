@@ -20,7 +20,7 @@ public class ReticleView extends View {
 
     public ReticleView(Context ctx) {
         super(ctx);
-        setContentDescription("Camera reticle: whatever is in the frame is what Suds sees");
+        setContentDescription("Camera reticle: whatever is in the frame is what your Muse sees");
     }
 
     /** Rectángulo del marco en coordenadas de la vista (para referencia). */

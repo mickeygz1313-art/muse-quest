@@ -57,14 +57,60 @@ public class VoiceEngine {
     private static final long MAX_QUESTION_MS = 60000;
     private static final long QUESTION_SILENCE_MS = 2800;
     private static final long NO_SPEECH_MS = 8000;
-    private static final String WAKE_GRAMMAR =
-            "[\"hey suds\",\"hi suds\",\"okay suds\",\"yo suds\","
-            + "\"hey muse\",\"hey musse\",\"hey moose\",\"hi muse\","
-            + "\"what am i seeing\",\"what do you see\",\"what are you seeing\",\"[unk]\"]";
-    private static final String HANGUP_GRAMMAR =
+    // Beta8: wake/hangup grammars are built from the user's Muse name
+    // ("Hey, <name>"), with "hey muse" always kept as a fallback.
+    // Beta10: decoy phrases for other assistants ("hey meta", "hey alexa", …)
+    // are in the grammar so Vosk can recognize them as themselves instead of
+    // mapping them onto the nearest wake phrase ("hey muse"). Decoys are
+    // explicitly ignored in isWake()/the wake loop and never wake the app.
+    // The loose "hey musse"/"hey moose" variants are gone: they sat closest
+    // to "hey meta" phonetically and were the main false-trigger path.
+    private static final String[] DECOY_PHRASES = {
+        "hey meta", "hey meta ai", "hey meta a i", "hi meta", "okay meta",
+        "yo meta", "hey met a", "hey meadow",
+        "hey alexa", "hi alexa", "hey google", "okay google", "hi google",
+        "hey siri", "hi siri", "hey bixby", "hey cortana"
+    };
+    // Words that mark an utterance as aimed at another assistant. If one
+    // appears, the whole utterance is suppressed (see decoyLatch).
+    private static final String[] DECOY_WORDS = {
+        "meta", "alexa", "google", "siri", "bixby", "cortana"
+    };
+    // Minimum average word confidence for the "hey muse" fallback, which is
+    // only accepted on the endpoint (final) result, never on a partial.
+    // "Hey, <typed name>" is not confidence-gated, so it cannot break it.
+    private static final double MUSE_FALLBACK_MIN_CONF = 0.55;
+
+    private java.util.Set<String> wakePhrases() {
+        String n = MuseName.spokenOrDefault(ctx);
+        java.util.Set<String> s = new java.util.HashSet<>();
+        s.add("hey " + n); s.add("hi " + n);
+        s.add("okay " + n); s.add("yo " + n);
+        s.add("hey muse"); s.add("hi muse");
+        return s;
+    }
+
+    private String wakeGrammar() {
+        java.util.Set<String> wake = wakePhrases();
+        StringBuilder g = new StringBuilder("[");
+        for (String p : wake) g.append('"').append(p).append("\",");
+        for (String d : DECOY_PHRASES) {
+            if (!wake.contains(d)) g.append('"').append(d).append("\",");
+        }
+        g.append("\"what am i seeing\",\"what do you see\",\"what are you seeing\",\"[unk]\"]");
+        return g.toString();
+    }
+
+    private String hangupGrammar() {
+        String n = MuseName.spokenOrDefault(ctx);
+        StringBuilder g = new StringBuilder(
             "[\"hang up\",\"end the call\",\"end call\",\"stop the call\","
-            + "\"cancel the call\",\"goodbye suds\",\"goodbye\","
-            + "\"what am i seeing\",\"what do you see\",\"what are you seeing\",\"[unk]\"]";
+            + "\"cancel the call\",\"goodbye\",");
+        g.append("\"goodbye ").append(n).append("\",");
+        if (!"muse".equals(n)) g.append("\"goodbye muse\",");
+        g.append("\"what am i seeing\",\"what do you see\",\"what are you seeing\",\"[unk]\"]");
+        return g.toString();
+    }
 
     private final Context ctx;
     private final Listener listener;
@@ -331,14 +377,25 @@ public class VoiceEngine {
                     // escucha puede recibir silencio. El botón de colgar es
                     // la vía segura; la frase es mejor esfuerzo.
                     String partial = parse(recognizer.getPartialResult(), "partial");
-                    String result = endpoint ? parse(recognizer.getResult(), "text") : "";
+                    String resultJson = endpoint ? recognizer.getResult() : "";
+                    String result = endpoint ? parse(resultJson, "text") : "";
                     if (isCamera(partial) || isCamera(result)) {
                         ui.post(listener::onCameraPhrase);
                         return;
                     }
-                    boolean hit = mode == MODE_WAKE
-                            ? (isWake(partial) || isWake(result))
-                            : (isHangup(partial) || isHangup(result));
+                    boolean hit;
+                    if (mode == MODE_WAKE) {
+                        // Decoy latch: once this utterance names another
+                        // assistant ("hey meta…"), suppress wake for the
+                        // rest of it, even if a later partial morphs toward
+                        // a wake phrase. Clears at the endpoint / silence.
+                        if (isDecoy(partial) || isDecoy(result)) decoyLatch = true;
+                        hit = !decoyLatch && (isWake(partial, false)
+                                || isWake(result, true, avgWordConf(resultJson)));
+                        if (endpoint || partial.isEmpty()) decoyLatch = false;
+                    } else {
+                        hit = isHangup(partial) || isHangup(result);
+                    }
                     if (hit) {
                         if (mode == MODE_WAKE) ui.post(listener::onWake);
                         else ui.post(listener::onHangupPhrase);
@@ -439,8 +496,9 @@ public class VoiceEngine {
         Recognizer r = (mode == MODE_DICTATE || mode == MODE_QUESTION)
                 ? new Recognizer(model, SAMPLE_RATE)
                 : new Recognizer(model, SAMPLE_RATE,
-                        mode == MODE_HANGUP ? HANGUP_GRAMMAR : WAKE_GRAMMAR);
-        r.setWords(false);
+                        mode == MODE_HANGUP ? hangupGrammar() : wakeGrammar());
+        // Word timings/confidence in wake mode feed the beta10 fallback gate.
+        r.setWords(mode == MODE_WAKE);
         return r;
     }
 
@@ -459,11 +517,67 @@ public class VoiceEngine {
                 || t.contains("what do you see");
     }
 
-    private boolean isWake(String text) {
-        if (text == null) return false;
-        String t = " " + text.toLowerCase() + " ";
-        return t.contains("suds") || t.contains("muse")
-                || t.contains("musse") || t.contains("moose");
+    // True while the current utterance has named another assistant.
+    private boolean decoyLatch = false;
+
+    private boolean isDecoy(String text) {
+        if (text == null || text.isEmpty()) return false;
+        String t = normalize(text);
+        if (wakePhrases().contains(t)) return false; // user named their Muse e.g. "Meta"
+        for (String d : DECOY_PHRASES) if (t.equals(d) || t.startsWith(d + " ")) return true;
+        for (String w : DECOY_WORDS) {
+            if ((" " + t + " ").contains(" " + w + " ")) return true;
+        }
+        return false;
+    }
+
+    private static String normalize(String text) {
+        return text.toLowerCase().replaceAll("[^a-z ]", " ")
+                .replaceAll("\\s+", " ").trim();
+    }
+
+    /**
+     * Exact-phrase wake match only (beta10; was loose "contains muse").
+     * "Hey, <typed name>" fires on a partial immediately. The "hey/hi muse"
+     * fallback — the phrase "hey meta" used to be misheard as — fires only
+     * on the endpoint result and only with enough word confidence, by which
+     * point a real "hey meta" has resolved to the decoy and been latched out.
+     * If the typed name IS "muse", it is treated as the fallback class.
+     */
+    private boolean isWake(String text, boolean endpoint) {
+        return isWake(text, endpoint, -1);
+    }
+
+    private boolean isWake(String text, boolean endpoint, double avgConf) {
+        if (text == null || text.isEmpty()) return false;
+        String t = normalize(text);
+        if (isDecoy(t)) return false;
+        String n = MuseName.spokenOrDefault(ctx);
+        if (!"muse".equals(n)) {
+            if (t.equals("hey " + n) || t.equals("hi " + n)
+                    || t.equals("okay " + n) || t.equals("yo " + n)) return true;
+        }
+        if (t.equals("hey muse") || t.equals("hi muse")) {
+            if (!endpoint) return false;
+            return avgConf < 0 || avgConf >= MUSE_FALLBACK_MIN_CONF;
+        }
+        return false;
+    }
+
+    /** Average per-word confidence from a Vosk result JSON, or -1 if absent. */
+    private double avgWordConf(String resultJson) {
+        try {
+            org.json.JSONArray words =
+                    new JSONObject(resultJson).optJSONArray("result");
+            if (words == null || words.length() == 0) return -1;
+            double sum = 0;
+            for (int i = 0; i < words.length(); i++) {
+                sum += words.getJSONObject(i).optDouble("conf", -1);
+            }
+            return sum / words.length();
+        } catch (Exception e) {
+            return -1;
+        }
     }
 
     private String parse(String json, String key) {

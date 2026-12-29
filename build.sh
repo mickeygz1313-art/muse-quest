@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compila Muse Quest sin Gradle: aapt2 + javac + d8 + zipalign + apksigner.
+# Compila Musse-Quest3.apk v2 sin Gradle: aapt2 + javac + d8 + zipalign + apksigner.
 # Dependencias de voz offline: Vosk Android 0.3.75 + JNA 5.13.0 (Maven Central,
 # Apache-2.0), solo arm64-v8a. El modelo de voz se descarga en el primer uso.
 # Descarga un toolchain mínimo (JDK 17 + platform 34 + build-tools 34) en ./toolchain
@@ -7,7 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TC="$ROOT/toolchain"
-OUT="${OUT:-$ROOT/Muse-Quest.apk}"
+OUT="${OUT:-$ROOT/../Muse-Quest.apk}"
 mkdir -p "$TC" "$ROOT/build" "$(dirname "$OUT")"
 
 if [ ! -x "$TC/jdk/bin/javac" ]; then

@@ -11,23 +11,13 @@ live captions, and offline wake-word access.
 
 ## Download / Beta channel
 
-Get the APK from the
+APK builds are published on the
 [Releases page](https://github.com/mickeygz1313-art/muse-quest/releases).
-
-- **Beta channel:** beta builds are published as GitHub
-  **prereleases** (for example the `v5.0-beta6` prerelease). To receive
-  beta updates in the app, open **Settings** and turn on
-  **Beta channel**, then use **Check for updates**.
-- **Stable channel:** with **Beta channel** off in Settings, the app
-  only offers normal (non-prerelease) stable releases.
-
-First install is a fresh sideload: developer mode must be on, and you
-install the APK yourself (e.g. SideQuest or `adb install`), then sign
-into muse.ai in the app. Muse Quest uses its own package
-(`io.github.mickeygz1313.musequest`), so it installs beside any older
-Suds/Musse build rather than replacing it — uninstall the old app once
-Muse Quest checks out. After that, updates come through the channel
-you picked above.
+Stable builds are normal releases; beta builds are marked
+**prerelease** (for example `v5.0-beta6`). To get betas in the app,
+enable Settings → **Beta channel**, then **Check for updates**.
+Sideloading with developer mode is required (SideQuest or adb),
+and you sign into muse.ai in the app on first launch.
 
 ## Credit / origin
 
@@ -45,9 +35,18 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
 - Loads muse.ai inside a resizable 2D panel on Horizon OS
   (default 420×640dp, minimum 320×500dp, portrait or landscape).
 - Dark liquid-glass UI on a plain black background: presence card,
-  caption pill in the compact popup, caption dock in expanded view,
-  large labelled controls, small Wake button up top.
-- Offline wake word ("Hey, Suds") using [Vosk](https://alphacephei.com/vosk/)
+  caption pill in the compact popup, large labelled controls, small
+  Wake button up top. The expanded chat view's bottom caption dock
+  is hidden by default; Settings → **Captions in chat view** turns
+  it on (the master Captions toggle still overrides both surfaces).
+- Your Muse's name: first launch asks "What's your Muse's name?"
+  (type any name, or skip to use "Muse"; edit later in
+  Settings → **Muse name**). The name is used on the Call button,
+  caption speaker label, and status text.
+- Offline wake word ("Hey, <name>", with "Hey, Muse" as a fallback;
+  other assistants' wake phrases like "Hey Meta" are recognized as
+  decoys and ignored, so they don't trigger this app)
+  using [Vosk](https://alphacephei.com/vosk/)
   to start a voice call, including from the minimized panel via a
   background microphone service. It cannot pop over immersive apps
   like "Hey Meta" — Horizon OS does not allow that for sideloaded
@@ -58,6 +57,19 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
   page, the app cannot invent it, and a closed/killed app has no
   caption source.
 - No app-generated call-start beep; muse.ai's own call noise plays.
+- **Mute** button up top in both compact and expanded views: mutes
+  your mic during a call without hanging up (red **Unmute** +
+  "Muted" presence state while muted; resets on hangup).
+- **Wake listening on launch** (Settings, on by default) and a quiet
+  update check on launch that only speaks up if an update exists.
+- Three editable **quick prompt** buttons (Settings → Quick
+  prompts) in compact and expanded views; one tap sends the prompt
+  into chat (not during a call). Blank hides a button.
+- **Wake pronunciation** (Settings): how the name sounds for the
+  wake phrase, separate from the display name; blank uses the name.
+- Tap the caption pill/dock for **recent captions** (this session).
+- **Accent color** picker (Settings): blue, purple, green, orange,
+  or pink glass tint on the plain black background.
 - "What am I seeing?" camera mode using the Horizon OS Passthrough
   Camera API (Quest 3/3S), with a MediaProjection fallback.
 

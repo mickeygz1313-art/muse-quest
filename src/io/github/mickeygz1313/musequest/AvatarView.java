@@ -47,7 +47,7 @@ public class AvatarView extends View {
     public AvatarView(Context ctx) {
         super(ctx);
         avatar = BitmapFactory.decodeResource(getResources(), R.drawable.avatar_idle_sheet);
-        setContentDescription("Suds, your floating avatar");
+        setContentDescription("Your Muse avatar");
     }
 
     public void setState(int s) { if (state != s) { state = s; invalidate(); } }

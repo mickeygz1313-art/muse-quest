@@ -18,9 +18,9 @@ import android.os.Looper;
 import android.os.PowerManager;
 
 /**
- * v4 background "Hey, Suds" listener.
+ * Background "Hey, <name>" wake listener.
  *
- * A microphone foreground service started while the Suds panel is in the
+ * A microphone foreground service started while the Muse Quest panel is in the
  * foreground (user tap / panel open). While the panel is foreground the
  * service stays alive but its VoiceEngine is paused, so the panel owns the
  * mic exactly as before. When the panel backgrounds, MainActivity sends
@@ -45,8 +45,8 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     public static final String EXTRA_WAKE = "io.github.mickeygz1313.musequest.EXTRA_WAKE";
     public static final String EXTRA_CAMERA = "io.github.mickeygz1313.musequest.EXTRA_CAMERA";
 
-    private static final String CH_LISTEN = "suds-wake";
-    private static final String CH_ALERT = "suds-wake-alert";
+    private static final String CH_LISTEN = "musequest-wake";
+    private static final String CH_ALERT = "musequest-wake-alert";
     private static final int NOTIF_LISTEN = 41;
     public static final int NOTIF_ALERT = 42;
     private static final long REARM_MS = 45000;
@@ -102,7 +102,7 @@ public class WakeService extends Service implements VoiceEngine.Listener {
         alert.setSound(null, null);
         nm.createNotificationChannel(alert);
         try {
-            Notification n = listenNotification("Listening for \u201cHey, Suds\u201d in the background");
+            Notification n = listenNotification("Listening for \u201cHey, " + MuseName.get(this) + "\u201d in the background");
             if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(NOTIF_LISTEN, n,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
@@ -143,7 +143,7 @@ public class WakeService extends Service implements VoiceEngine.Listener {
             ui.removeCallbacks(rearm);
             releaseWakeLock();
             engine.setMode(VoiceEngine.MODE_OFF);
-            updateNotification("Suds panel is open \u2014 listening there");
+            updateNotification("Muse Quest panel is open \u2014 listening there");
         }
         // ACTION_START / null (sticky restart): stay alive, paused, until
         // MainActivity tells us the panel backgrounded. On a sticky restart
@@ -156,13 +156,13 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     private void startListening() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
-            updateNotification("Mic permission needed \u2014 open Muse Quest and tap \u2726 Hey, Suds");
+            updateNotification("Mic permission needed \u2014 open Muse Quest and tap Wake");
             return;
         }
         acquireWakeLock();
         engine.setPaused(false);
         engine.setMode(VoiceEngine.MODE_WAKE);
-        updateNotification("Listening for \u201cHey, Suds\u201d in the background");
+        updateNotification("Listening for \u201cHey, " + MuseName.get(this) + "\u201d in the background");
     }
 
     private void acquireWakeLock() {
@@ -170,7 +170,7 @@ public class WakeService extends Service implements VoiceEngine.Listener {
             if (wakeLock == null) {
                 PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
-                        "suds:wake-listening");
+                        "musequest:wake-listening");
                 wakeLock.setReferenceCounted(false);
             }
             if (!wakeLock.isHeld()) wakeLock.acquire(6 * 60 * 60 * 1000L);

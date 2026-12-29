@@ -38,9 +38,11 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -92,7 +94,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private static final int REQ_NOTIFICATIONS = 1006;
     private static final String PERM_HEADSET_CAMERA = "horizonos.permission.HEADSET_CAMERA";
 
-    // V5 beta3 design system (style 1 was picked, dark liquid
+    // V5 beta3 design system (dark liquid
     // glass, with edits): plain dark black background -- no AI backdrop,
     // no avatar photo -- with polished translucent glass panels, soft
     // top highlights, bright rims and rounded controls floating over
@@ -100,9 +102,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     // contrast; primary Call/Hang up stays large and saturated.
     private static final int BG = Color.BLACK;
     private static final int BG_PANEL = Color.BLACK;
-    private static final int SURFACE = Color.argb(150, 0x16, 0x24, 0x38);
-    private static final int SURFACE_2 = Color.argb(175, 0x22, 0x34, 0x4E);
-    private static final int STROKE = Color.argb(115, 0xB9, 0xD6, 0xFF);
+    // Beta9 accent picker: surfaces/stroke are set from the saved
+    // accent in onCreate before any UI is built; background stays
+    // plain black. Default blue = beta3-8 palette.
+    private static int SURFACE = Color.argb(150, 0x16, 0x24, 0x38);
+    private static int SURFACE_2 = Color.argb(175, 0x22, 0x34, 0x4E);
+    private static int STROKE = Color.argb(115, 0xB9, 0xD6, 0xFF);
+    private static int ACCENT_DARK = Color.rgb(0x0F, 0x76, 0x6E);
+    private static final String[] ACCENT_NAMES =
+            {"Blue", "Purple", "Green", "Orange", "Pink"};
     private static final int GREEN = Color.rgb(0x22, 0xC5, 0x8D);
     private static final int BAR = Color.argb(205, 0x13, 0x20, 0x30);
     private static final int RED = Color.rgb(0xE5, 0x48, 0x4D);
@@ -144,6 +152,18 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private TextView panelCaptionSpeaker;
     private LinearLayout compactCaptionCard;
     private LinearLayout panelCaptionCard;
+    // Beta7: expanded chat-view caption dock, off by default.
+    private boolean captionsInChatView = false;
+    // Beta9 caption history (session only; clears on restart).
+    private final java.util.List<String> captionHistory =
+            new java.util.ArrayList<>();
+    // Beta9 quick prompts (editable in Settings).
+    private final java.util.List<Button> quickPromptButtons =
+            new java.util.ArrayList<>();
+    private static final String[] QUICK_DEFAULTS = {
+            "What's on my calendar today?",
+            "What should I do next?",
+            "Tell me something interesting"};
     private TextView compactStatus;
     private TextView presenceTitle;
     private TextView presenceDot;
@@ -153,8 +173,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private LinearLayout panelStatusPill;
     private TextView panelStatusDot;
     private Button btnCompactCall, btnCompactWake, btnCompactChat;
+    private Button btnMute, btnCompactMute;
+    private boolean micMuted = false;
     private LinearLayout compactContent;
-    private String lastCaptionSpeaker = "SUDS";
+    private String lastCaptionSpeaker = "MUSE";
     private String lastCaptionText = "Captions will appear here.";
     private long lastAssistantCaptionAt = 0;
     private boolean thinking = false;
@@ -205,6 +227,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         prefs = getSharedPreferences("musse", MODE_PRIVATE);
+        applyAccentPalette(prefs.getString("accent", "Blue"));
         fairyMode = true; // arranque siempre en hada minimalista, sin ventana de chat
         voice = new VoiceEngine(this, this);
 
@@ -230,7 +253,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest V5 beta6");
+        beta.setText("Muse Quest V5 beta10");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         titleBox.addView(beta);
@@ -259,14 +282,23 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         pillLp.rightMargin = dp(8);
         bar.addView(statusPill, pillLp);
 
-        // Beta2: Hey Suds / Wake is a small glass button up top.
+        // Small Wake glass button up top.
         btnWake = modeButton("Wake: Off", v -> cycleVoiceMode());
-        btnWake.setContentDescription("Toggle listening for Hey Suds");
+        btnWake.setContentDescription("Toggle listening for Hey, " + museName());
         btnWake.setTextSize(14);
         LinearLayout.LayoutParams wakeLp =
                 new LinearLayout.LayoutParams(dp(108), dp(48));
         wakeLp.rightMargin = dp(8);
         bar.addView(btnWake, wakeLp);
+
+        // Beta9: small Mute glass button up top (header).
+        btnMute = modeButton("Mute", v -> toggleMute());
+        btnMute.setContentDescription("Mute microphone in call");
+        btnMute.setTextSize(14);
+        LinearLayout.LayoutParams muteLp =
+                new LinearLayout.LayoutParams(dp(88), dp(48));
+        muteLp.rightMargin = dp(8);
+        bar.addView(btnMute, muteLp);
 
         fairyToggle = barButton("Compact", "Back to compact Muse Quest popup",
                 v -> setFairyMode(true));
@@ -321,8 +353,16 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         boolean restored = saved != null && web.restoreState(saved) != null;
         if (!restored) web.loadUrl(HOME);
 
-        // Restaura el modo de micro elegido (si hay permiso; si no, silencio)
-        int savedVoice = prefs.getInt("voiceMode", VoiceEngine.MODE_OFF);
+        // Beta9: wake listening on launch (Settings toggle, default
+        // ON). When on it wins over the saved mode; mic permission
+        // still required -- without it we do not prompt on launch,
+        // the Wake button grants it.
+        boolean wakeOnLaunch = prefs.getBoolean("wakeOnLaunch", true);
+        int savedVoice = wakeOnLaunch ? VoiceEngine.MODE_WAKE
+                : prefs.getInt("voiceMode", VoiceEngine.MODE_OFF);
+        if (wakeOnLaunch) {
+            prefs.edit().putInt("voiceMode", VoiceEngine.MODE_WAKE).apply();
+        }
         boolean wakeLaunch = getIntent() != null
                 && getIntent().getBooleanExtra(WakeService.EXTRA_WAKE, false);
         if (savedVoice == VoiceEngine.MODE_WAKE
@@ -338,12 +378,27 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         refreshVoiceButtons();
         updateMicStatus();
         subsMode = prefs.getInt("subsMode", 1) == 2 ? 2 : 1; // V5: captions on/off
+        // Beta7: chat-view caption dock defaults OFF; compact pill unaffected.
+        captionsInChatView = prefs.getBoolean("captionsInChatView", false);
         fairy.setMode3d(true);
         refreshHorizonButtons();
         refreshCaptionCards();
-        if (subsMode == 1) showCaption("SUDS", "Captions on. Web speech will appear here.", true);
-        else showCaption("SUDS", "Captions off. Tap CC to turn them on.", true);
+        if (subsMode == 1) showCaption(speakerLabel(), "Captions on. Web speech will appear here.", true);
+        else showCaption(speakerLabel(), "Captions off. Tap CC to turn them on.", true);
         startCaptionPoll();
+        // Beta9: quiet update check on launch. Only an available
+        // update speaks up (dialog); up-to-date, private-repo 404 and
+        // network failures are silent. Nothing auto-downloads.
+        ui.postDelayed(() -> {
+            if (!isFinishing()) checkForUpdates(true);
+        }, 4000);
+        // Beta8: first launch (including upgrade from beta7, where the
+        // name was never set) asks for the Muse's name once.
+        if (!MuseName.isSet(this)) {
+            ui.postDelayed(() -> {
+                if (!isFinishing()) showMuseNameDialog(true);
+            }, 600);
+        }
     }
 
     // ------------------------------------------------------------ zona hada
@@ -359,7 +414,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         modes.setOrientation(LinearLayout.HORIZONTAL);
         modes.setGravity(Gravity.CENTER);
         btnOpen = modeButton("Call", v -> toggleCall());
-        btnOpen.setContentDescription("Call or hang up the voice call with Suds");
+        btnOpen.setContentDescription("Call or hang up the voice call");
         Button dictate = modeButton("Dictate", v -> toggleDictation());
         dictate.setContentDescription("Dictate a text message");
         Button camera = modeButton("Camera", v -> captureAndAsk());
@@ -393,7 +448,156 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         browser.setContentDescription("Open muse.ai in the Quest browser");
         row2.addView(browser, new LinearLayout.LayoutParams(dp(104), dp(52)));
         wrap.addView(row2);
+        wrap.addView(buildQuickPromptRow());
         return wrap;
+    }
+
+    /** Beta9 quick prompts: one row of editable shortcut buttons.
+     *  Weighted + ellipsized so portrait/landscape/min sizes stay
+     *  sane; a blank prompt hides its button. */
+    private LinearLayout buildQuickPromptRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(4), dp(6), dp(4), 0);
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            Button b = modeButton(quickPrompt(idx),
+                    v -> sendQuickPrompt(idx));
+            b.setTextSize(13);
+            b.setSingleLine(true);
+            b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            b.setContentDescription("Quick prompt: " + quickPrompt(idx));
+            quickPromptButtons.add(b);
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1f);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            row.addView(b, lp);
+        }
+        refreshQuickPrompts();
+        return row;
+    }
+
+    private String quickPrompt(int idx) {
+        String v = prefs.getString("quickPrompt" + idx, null);
+        return v == null ? QUICK_DEFAULTS[idx] : v;
+    }
+
+    private void refreshQuickPrompts() {
+        // Buttons were added compact-row then expanded-row (or the
+        // reverse depending on build order); index by position % 3.
+        for (int i = 0; i < quickPromptButtons.size(); i++) {
+            Button b = quickPromptButtons.get(i);
+            String text = quickPrompt(i % 3);
+            b.setText(text);
+            b.setContentDescription("Quick prompt: " + text);
+            b.setVisibility(text.trim().isEmpty()
+                    ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /** Tap = send into muse.ai chat. During a call the web call
+     *  owns the composer/mic, so quick prompts refuse with a bubble
+     *  instead of typing into the call UI. If the composer cannot
+     *  be found, insertPending's bubble says so and the text stays
+     *  in pendingText for Insert/Copy. */
+    private void sendQuickPrompt(int idx) {
+        String text = quickPrompt(idx).trim();
+        if (text.isEmpty()) return;
+        if (callActive || callStarting) {
+            showBubble("You're in a call \u2014 hang up to send a "
+                    + "quick prompt.", 5000);
+            return;
+        }
+        pendingText = text;
+        insertPending(false, true);
+    }
+
+    private void showQuickPromptDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, dp(8));
+        final EditText[] inputs = new EditText[3];
+        for (int i = 0; i < 3; i++) {
+            EditText e = new EditText(this);
+            e.setHint(QUICK_DEFAULTS[i]);
+            e.setSingleLine(true);
+            e.setText(quickPrompt(i));
+            e.setSelection(e.getText().length());
+            inputs[i] = e;
+            box.addView(e);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Quick prompts")
+                .setMessage("One tap sends the prompt into chat. "
+                        + "Leave a slot blank to hide its button.")
+                .setView(scroll)
+                .setPositiveButton("Save", (d, w) -> {
+                    SharedPreferences.Editor ed = prefs.edit();
+                    for (int i = 0; i < 3; i++) {
+                        String v = inputs[i].getText().toString().trim();
+                        if (v.length() > 120) v = v.substring(0, 120).trim();
+                        ed.putString("quickPrompt" + i, v);
+                    }
+                    ed.apply();
+                    refreshQuickPrompts();
+                    showBubble("Quick prompts saved.", 3500);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Beta9 accent palette. Applied before UI build; changing it
+     *  in Settings recreates the activity so every glass surface
+     *  re-tints. Plain black background never changes. */
+    private static void applyAccentPalette(String name) {
+        if ("Purple".equals(name)) {
+            SURFACE = Color.argb(150, 0x24, 0x16, 0x38);
+            SURFACE_2 = Color.argb(175, 0x34, 0x22, 0x4E);
+            STROKE = Color.argb(115, 0xD6, 0xB9, 0xFF);
+            ACCENT_DARK = Color.rgb(0x6D, 0x28, 0xD9);
+        } else if ("Green".equals(name)) {
+            SURFACE = Color.argb(150, 0x12, 0x2E, 0x22);
+            SURFACE_2 = Color.argb(175, 0x1B, 0x42, 0x31);
+            STROKE = Color.argb(115, 0xA7, 0xF3, 0xD0);
+            ACCENT_DARK = Color.rgb(0x04, 0x78, 0x57);
+        } else if ("Orange".equals(name)) {
+            SURFACE = Color.argb(150, 0x38, 0x24, 0x12);
+            SURFACE_2 = Color.argb(175, 0x4E, 0x34, 0x1B);
+            STROKE = Color.argb(115, 0xFE, 0xD7, 0xAA);
+            ACCENT_DARK = Color.rgb(0xC2, 0x41, 0x0C);
+        } else if ("Pink".equals(name)) {
+            SURFACE = Color.argb(150, 0x38, 0x16, 0x2A);
+            SURFACE_2 = Color.argb(175, 0x4E, 0x22, 0x3C);
+            STROKE = Color.argb(115, 0xFB, 0xC0, 0xE0);
+            ACCENT_DARK = Color.rgb(0xBE, 0x18, 0x5D);
+        } else {
+            SURFACE = Color.argb(150, 0x16, 0x24, 0x38);
+            SURFACE_2 = Color.argb(175, 0x22, 0x34, 0x4E);
+            STROKE = Color.argb(115, 0xB9, 0xD6, 0xFF);
+            ACCENT_DARK = Color.rgb(0x0F, 0x76, 0x6E);
+        }
+    }
+
+    private void showAccentDialog() {
+        String current = prefs.getString("accent", "Blue");
+        int checked = 0;
+        for (int i = 0; i < ACCENT_NAMES.length; i++) {
+            if (ACCENT_NAMES[i].equals(current)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Accent color")
+                .setSingleChoiceItems(ACCENT_NAMES, checked, (d, which) -> {
+                    prefs.edit().putString("accent",
+                            ACCENT_NAMES[which]).apply();
+                    d.dismiss();
+                    recreate();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void addWeighted(LinearLayout row, View child) {
@@ -448,8 +652,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 Color.argb(160, 0xFF, 0xFF, 0xFF)));
         card.setElevation(dp(10));
         TextView speaker = new TextView(this);
-        speaker.setText("SUDS");
-        speaker.setTextColor(Color.rgb(0x0F, 0x76, 0x6E));
+        speaker.setText(speakerLabel());
+        speaker.setTextColor(ACCENT_DARK);
         speaker.setTextSize(12);
         speaker.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         speaker.setLetterSpacing(0.12f);
@@ -464,6 +668,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         text.setEllipsize(android.text.TextUtils.TruncateAt.START);
         text.setMinHeight(dp(compact ? 76 : 58));
         card.addView(text);
+        // Beta9: tap pill/dock for caption history.
+        card.setOnClickListener(v -> showCaptionHistory());
+        card.setContentDescription("Captions. Tap for recent lines.");
         if (compact) {
             compactCaptionSpeaker = speaker;
             compactCaption = text;
@@ -479,8 +686,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         boolean on = subsMode != 2;
         if (compactCaptionCard != null)
             compactCaptionCard.setVisibility(on ? View.VISIBLE : View.GONE);
+        // Beta7: master Captions toggle still overrides both surfaces;
+        // the expanded dock additionally needs its own toggle (default off),
+        // so the full web chat gets the whole height by default.
         if (panelCaptionCard != null)
-            panelCaptionCard.setVisibility(on ? View.VISIBLE : View.GONE);
+            panelCaptionCard.setVisibility(on && captionsInChatView
+                    ? View.VISIBLE : View.GONE);
         if (compactCaption != null) compactCaption.setText(lastCaptionText);
         if (panelCaption != null) panelCaption.setText(lastCaptionText);
         if (compactCaptionSpeaker != null) compactCaptionSpeaker.setText(lastCaptionSpeaker);
@@ -491,9 +702,44 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private void showCaption(String speaker, String text, boolean force) {
         if (text == null || text.trim().isEmpty()) return;
         if (!force && subsMode == 2) return;
-        lastCaptionSpeaker = speaker == null ? "SUDS" : speaker;
+        lastCaptionSpeaker = speaker == null ? speakerLabel() : speaker;
         lastCaptionText = text.trim();
+        // Beta9 history: real speech lines only (assistant/user),
+        // not SYSTEM bubbles or the captions on/off notices.
+        if (!"SYSTEM".equals(lastCaptionSpeaker)
+                && !lastCaptionText.startsWith("Captions on.")
+                && !lastCaptionText.startsWith("Captions off.")) {
+            String line = lastCaptionSpeaker + ": " + lastCaptionText;
+            if (captionHistory.isEmpty()
+                    || !captionHistory.get(captionHistory.size() - 1)
+                            .equals(line)) {
+                captionHistory.add(line);
+                while (captionHistory.size() > 12) {
+                    captionHistory.remove(0);
+                }
+            }
+        }
         refreshCaptionCards();
+    }
+
+    /** Beta9: last caption lines, newest last. Session-only. */
+    private void showCaptionHistory() {
+        String body = captionHistory.isEmpty()
+                ? "No caption lines yet this session. Lines appear "
+                        + "here as captions come in."
+                : String.join("\n\n", captionHistory);
+        TextView tv = new TextView(this);
+        tv.setText(body);
+        tv.setTextSize(16);
+        int pad = dp(20);
+        tv.setPadding(pad, dp(12), pad, dp(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(tv);
+        new AlertDialog.Builder(this)
+                .setTitle("Recent captions")
+                .setView(scroll)
+                .setPositiveButton("Close", null)
+                .show();
     }
 
     /**
@@ -527,7 +773,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest V5 beta6");
+        beta.setText("Muse Quest V5 beta10");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         titleBox.addView(beta);
@@ -556,10 +802,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         pillLp.rightMargin = dp(8);
         header.addView(pill, pillLp);
 
-        // Beta2: Hey Suds / Wake is a small glass button up top,
+        // Small Wake glass button up top,
         // next to CC; the dock below keeps the big Call target.
         btnCompactWake = modeButton("Wake: Off", v -> cycleVoiceMode());
-        btnCompactWake.setContentDescription("Toggle listening for Hey Suds");
+        btnCompactWake.setContentDescription("Toggle listening for Hey, " + museName());
         btnCompactWake.setTextSize(14);
         LinearLayout.LayoutParams wakeLp =
                 new LinearLayout.LayoutParams(dp(108), dp(48));
@@ -569,7 +815,17 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         btnSubs = horizonButton("CC On", v -> cycleSubs());
         btnSubs.setContentDescription("Toggle captions pulled from the web app");
         btnSubs.setTextSize(14);
-        header.addView(btnSubs, new LinearLayout.LayoutParams(dp(80), dp(48)));
+        LinearLayout.LayoutParams ccLp =
+                new LinearLayout.LayoutParams(dp(80), dp(48));
+        ccLp.rightMargin = dp(8);
+        header.addView(btnSubs, ccLp);
+
+        // Beta9: small Mute glass button up top (compact).
+        btnCompactMute = modeButton("Mute", v -> toggleMute());
+        btnCompactMute.setContentDescription("Mute microphone in call");
+        btnCompactMute.setTextSize(14);
+        header.addView(btnCompactMute,
+                new LinearLayout.LayoutParams(dp(80), dp(48)));
         compactContent.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -634,6 +890,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         capLp.bottomMargin = dp(12);
         compactContent.addView(compactCaptionCard, capLp);
+        LinearLayout quickRow = buildQuickPromptRow();
+        LinearLayout.LayoutParams quickLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        quickLp.bottomMargin = dp(8);
+        compactContent.addView(quickRow, quickLp);
 
         // Dictation actions appear only when there is text to act on.
         LinearLayout actions = new LinearLayout(this);
@@ -657,7 +919,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         dock.setOrientation(LinearLayout.VERTICAL);
         LinearLayout primary = new LinearLayout(this);
         primary.setOrientation(LinearLayout.HORIZONTAL);
-        btnCompactCall = modeButton("Call Suds", v -> toggleCall());
+        btnCompactCall = modeButton("Call " + museName(), v -> toggleCall());
         btnCompactCall.setContentDescription("Start or end the voice call");
         btnDictate = modeButton("Dictate", v -> toggleDictation());
         btnDictate.setContentDescription("Dictate a text message");
@@ -772,7 +1034,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             if (callActive || callStarting) finishClip("");
             else voice.finishDictation();
         });
-        btnCamSend.setContentDescription("Finish the clip and send it to Suds now");
+        btnCamSend.setContentDescription("Finish the clip and send it now");
         btnCamSend.setVisibility(View.GONE);
         FrameLayout.LayoutParams bslp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(56),
@@ -786,7 +1048,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * Beta3 responsive pass. Quest window resizing is preserved exactly
      * as beta1 (manifest layout min/default unchanged, resizeable
      * activity, same configChanges); this only adapts the glass UI
-     * inside whatever size the user drags the panel to -- compact and
+     * inside whatever size the panel is dragged to -- compact and
      * expanded, portrait or landscape, min/default/large. Narrow:
      * status pill collapses to its dot so Wake + CC stay up top.
      * Short/landscape: status detail and caption reserve shrink so
@@ -816,6 +1078,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             ViewGroup.LayoutParams lp = btnSubs.getLayoutParams();
             if (lp != null) { lp.width = dp(narrow ? 68 : 80); btnSubs.setLayoutParams(lp); }
         }
+        if (btnCompactMute != null) {
+            ViewGroup.LayoutParams lp = btnCompactMute.getLayoutParams();
+            if (lp != null) { lp.width = dp(narrow ? 68 : 80); btnCompactMute.setLayoutParams(lp); }
+        }
+        if (btnMute != null) {
+            ViewGroup.LayoutParams lp = btnMute.getLayoutParams();
+            if (lp != null) { lp.width = dp(narrow ? 76 : 88); btnMute.setLayoutParams(lp); }
+        }
         if (micStatus != null) micStatus.setMaxLines(shortH ? 2 : 3);
         if (presenceTitle != null) presenceTitle.setTextSize(shortH ? 26 : 34);
         if (presenceDot != null) presenceDot.setTextSize(shortH ? 15 : 20);
@@ -841,23 +1111,165 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     }
 
     /**
-     * Beta3 settings menu: updates live here (requested for a
+     * Beta3 settings menu: updates live here (asked for a
      * settings menu where updates can go), alongside the CC and Wake
      * toggles and auto-send. The small Wake button stays up top in
      * both headers; this menu mirrors it for discoverability.
      */
+    /** Beta8: the user's own Muse name (default "Muse"). */
+    private String museName() { return MuseName.get(this); }
+
+    private String speakerLabel() { return MuseName.speakerLabel(this); }
+
+    /**
+     * Beta8 first-run setup / Settings edit: "What's your Muse's name?"
+     * Typed name only -- no preset toggle. Save stores it (blank saves
+     * the default "Muse"); Skip on first run also stores "Muse" so the
+     * setup shows once. The name drives Call <name>, the caption
+     * speaker label, status text, and the "Hey, <name>" wake phrase.
+     */
+    private void showMuseNameDialog(boolean firstRun) {
+        final EditText input = new EditText(this);
+        input.setHint("Muse");
+        input.setSingleLine(true);
+        input.setText(firstRun ? "" : museName());
+        input.setSelection(input.getText().length());
+        // Beta9: optional wake pronunciation, separate from spelling.
+        final EditText pron = new EditText(this);
+        pron.setHint("Wake pronunciation (optional, e.g. soods)");
+        pron.setSingleLine(true);
+        pron.setText(firstRun ? "" : MuseName.pronunciation(this));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        box.setPadding(pad, dp(8), pad, dp(8));
+        box.addView(input);
+        box.addView(pron);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle("What's your Muse's name?")
+                .setMessage("Type your Muse's name. It will be used on the "
+                        + "Call button, captions, and the wake phrase "
+                        + "\u201cHey, <name>\u201d. Leave it blank to just "
+                        + "use \u201cMuse\u201d. Heads up: the offline voice "
+                        + "model only knows common English words, so an "
+                        + "unusual name may not trigger by voice \u2014 "
+                        + "\u201cHey, Muse\u201d always works as a fallback. "
+                        + "You can change this any time in Settings. "
+                        + "If the name is spelled unusually, add how "
+                        + "it sounds in the pronunciation field.")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) ->
+                        applyMuseName(input.getText().toString(),
+                                pron.getText().toString()))
+                .setCancelable(!firstRun);
+        if (firstRun) {
+            b.setNegativeButton("Skip", (d, w) -> applyMuseName("", ""));
+        } else {
+            b.setNegativeButton("Cancel", null);
+        }
+        b.show();
+    }
+
+    private void applyMuseName(String raw, String pronunciation) {
+        // Beta9 audit: capture the old name so every already-rendered
+        // surface (caption pill/dock text, caption history, presence
+        // detail line) can be rewritten -- otherwise e.g. renaming
+        // left the old name sitting in the
+        // top prompt and history until the next state change.
+        String oldName = museName();
+        String oldLabel = speakerLabel();
+        MuseName.set(this, raw);
+        MuseName.setPronunciation(this, pronunciation);
+        String name = museName();
+        // Refresh every surface that shows the name.
+        if (btnCompactCall != null && !callActive && !callStarting)
+            btnCompactCall.setText("Call " + name);
+        if (btnWake != null)
+            btnWake.setContentDescription("Toggle listening for Hey, " + name);
+        if (btnCompactWake != null)
+            btnCompactWake.setContentDescription("Toggle listening for Hey, " + name);
+        if (lastCaptionSpeaker != null && !"YOU".equals(lastCaptionSpeaker)
+                && !"SYSTEM".equals(lastCaptionSpeaker)) {
+            lastCaptionSpeaker = speakerLabel();
+        }
+        if (!oldName.equals(name)) {
+            lastCaptionText = lastCaptionText.replace(oldName, name);
+            for (int i = 0; i < captionHistory.size(); i++) {
+                String line = captionHistory.get(i);
+                if (line.startsWith(oldLabel + ": ")) {
+                    line = speakerLabel() + line.substring(oldLabel.length());
+                }
+                captionHistory.set(i, line.replace(oldName, name));
+            }
+            if (micStatus != null && micStatus.getText() != null) {
+                micStatus.setText(micStatus.getText().toString()
+                        .replace(oldName, name));
+            }
+        }
+        refreshCaptionCards();
+        refreshVoiceButtons();
+        updateMicStatus();
+        // Rebuild the wake grammar with the new name if listening is on.
+        if (!callActive && !callStarting
+                && prefs.getInt("voiceMode", VoiceEngine.MODE_OFF)
+                        == VoiceEngine.MODE_WAKE) {
+            voice.setMode(VoiceEngine.MODE_OFF);
+            voice.setMode(VoiceEngine.MODE_WAKE);
+            WakeService.start(this);
+            WakeService.command(this, WakeService.ACTION_FOREGROUND);
+        }
+        showBubble("Your Muse is \u201c" + name + "\u201d. Say \u201cHey, "
+                + name + "\u201d to call.", 6000);
+    }
+
+    /** Beta9: edit only the wake pronunciation. Blank = use name. */
+    private void showPronunciationDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("e.g. soods (blank uses the name)");
+        input.setSingleLine(true);
+        input.setText(MuseName.pronunciation(this));
+        input.setSelection(input.getText().length());
+        int pad = dp(20);
+        input.setPadding(pad, dp(12), pad, dp(12));
+        new AlertDialog.Builder(this)
+                .setTitle("Wake pronunciation")
+                .setMessage("How \u201c" + museName() + "\u201d sounds, "
+                        + "spelled with common English words. The wake "
+                        + "phrase becomes \u201cHey, <pronunciation>\u201d; "
+                        + "the display name does not change. Leave blank "
+                        + "to use the name itself.")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    MuseName.setPronunciation(this,
+                            input.getText().toString());
+                    applyMuseName(museName(),
+                            MuseName.pronunciation(this));
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void showSettingsMenu() {
         boolean wakeOn = voice.getMode() == VoiceEngine.MODE_WAKE
                 || prefs.getInt("voiceMode", VoiceEngine.MODE_OFF)
                         == VoiceEngine.MODE_WAKE;
         boolean autoSend = prefs.getBoolean("autoSend", true);
         boolean betaChannel = betaChannelEnabled();
+        boolean wakeOnLaunch = prefs.getBoolean("wakeOnLaunch", true);
+        String pron = MuseName.pronunciation(this);
         final String[] items = {
                 "Check for updates (" + (betaChannel ? "Beta" : "Stable")
                         + " channel)",
                 "Beta channel: " + (betaChannel ? "On" : "Off"),
                 "Captions: " + (subsMode == 2 ? "Off" : "On"),
-                "Wake word (Hey Suds): " + (wakeOn ? "On" : "Off"),
+                "Captions in chat view: " + (captionsInChatView ? "On" : "Off"),
+                "Muse name: " + museName(),
+                "Wake pronunciation: "
+                        + (pron.isEmpty() ? "(uses name)" : pron),
+                "Wake word (Hey, " + museName() + "): " + (wakeOn ? "On" : "Off"),
+                "Wake listening on launch: " + (wakeOnLaunch ? "On" : "Off"),
+                "Quick prompts\u2026",
+                "Accent color: " + prefs.getString("accent", "Blue"),
                 "Auto-send dictation: " + (autoSend ? "On" : "Off"),
                 "Open muse.ai in browser",
         };
@@ -881,8 +1293,41 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             break;
                         }
                         case 2: cycleSubs(); break;
-                        case 3: cycleVoiceMode(); break;
-                        case 4: {
+                        case 3: {
+                            captionsInChatView = !captionsInChatView;
+                            prefs.edit().putBoolean("captionsInChatView",
+                                    captionsInChatView).apply();
+                            refreshCaptionCards();
+                            showBubble("Captions in chat view "
+                                    + (captionsInChatView ? "on" : "off")
+                                    + ". Compact popup captions are unchanged"
+                                    + (captionsInChatView && subsMode == 2
+                                            ? "; turn Captions on to see them."
+                                            : "."), 5000);
+                            showSettingsMenu();
+                            break;
+                        }
+                        case 4: showMuseNameDialog(false); break;
+                        case 5: showPronunciationDialog(); break;
+                        case 6: cycleVoiceMode(); break;
+                        case 7: {
+                            boolean next = !prefs.getBoolean(
+                                    "wakeOnLaunch", true);
+                            prefs.edit().putBoolean("wakeOnLaunch", next)
+                                    .apply();
+                            if (next) {
+                                chooseVoiceMode(VoiceEngine.MODE_WAKE);
+                            } else {
+                                showBubble("Wake listening on launch off. "
+                                        + "Current listening is unchanged.",
+                                        5000);
+                            }
+                            showSettingsMenu();
+                            break;
+                        }
+                        case 8: showQuickPromptDialog(); break;
+                        case 9: showAccentDialog(); break;
+                        case 10: {
                             boolean next = !prefs.getBoolean("autoSend", true);
                             prefs.edit().putBoolean("autoSend", next).apply();
                             if (autoSendBox != null) autoSendBox.setChecked(next);
@@ -890,7 +1335,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                                     + (next ? "on" : "off"), 3500);
                             break;
                         }
-                        case 5: openInBrowser(); break;
+                        case 11: openInBrowser(); break;
                         default: break;
                     }
                 })
@@ -904,7 +1349,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         refreshHorizonButtons();
         refreshCaptionCards();
         if (subsMode == 1) {
-            showCaption("SUDS", "Captions on. Web speech will appear here.", true);
+            showCaption(speakerLabel(), "Captions on. Web speech will appear here.", true);
             startCaptionPoll();
         } else {
             // Keep the last caption stored; turning CC back on restores it.
@@ -916,7 +1361,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     /** Legacy name: all assistant/system text now goes to the V5 pill/dock. */
     private void showSubtitle(String text) {
         if (subsMode == 2) return;
-        showCaption("SUDS", text, false);
+        showCaption(speakerLabel(), text, false);
     }
 
     private void showTranscriptDirect(String text, long millis) {
@@ -932,7 +1377,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * There is no public Muse caption API for this wrapper, so this is a
      * scored DOM reader, not a fragile single selector. Beta2 fix:
      * beta1 ranked aria-live/role=status regions first, so status text
-     * like "Suds is working" beat real speech. Now:
+     * like "<name> is working" beat real speech. Now:
      *  1. assistant/user message regions;
      *  2. explicit caption/transcript/subtitle regions;
      *  3. aria-live (never role=status) as a weak fallback;
@@ -957,7 +1402,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         "(function(){try{var clean=function(x){return (x||'').replace(/\\s+/g,' ').trim();};var "
         +"bad=/^(send|call|voice call|hang up|end call|mute|unmute|captions?|settings|new "
         +"chat|attach|dictate|microphone|stop|back|reload|home)$/i;var "
-        +"statusRe=/^(?:suds|muse|assistant)?\\s*(?:is\\s+)?(?:i'?m\\s+|i "
+        +"statusRe=/^(?:muse|assistant)?\\s*(?:is\\s+)?(?:i'?m\\s+|i "
         +"am\\s+)?(?:working|thinking|investigating|searching|checking|looking "
         +"into|looking|reading|writing|typing|listening|speaking|calling|connecting|loading|processing|generating|waiting|using|running|fetching|browsing|analy[sz]ing|preparing|starting|ending|hanging"
         +" up)\\b[^.!?]{0,70}(?:\\.\\.\\.|…)?$/i;var statusHas=/\\b(?:is working|working on "
@@ -968,7 +1413,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"a=((e.getAttribute('data-message-author-role')||'')+' "
         +"'+(e.getAttribute('aria-label')||'')+' '+(e.className||'')+' "
         +"'+(e.id||'')).toLowerCase();if(/\\buser\\b|user-message|human/.test(a))return 'YOU';return"
-        +" 'SUDS';};var "
+        +" 'ASSISTANT';};var "
         +"groups=[['[data-message-author-role=\"assistant\"],[data-message-author-role=\"user\"],[data-testid*=\"assistant\""
         +" i],[data-testid*=\"user-message\" i],[class*=\"assistant-message\" "
         +"i],[class*=\"user-message\" i]',150],['[class*=\"caption\" i],[id*=\"caption\" "
@@ -988,7 +1433,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"t=clean(e.innerText||e.textContent);if(t.length<2||t.length>900||bad.test(t)||isStatus(t))continue;var"
         +" "
         +"score=groups[g][1]+Math.min(t.length,220)/18+order/40;if(e.childElementCount===0)score+=8;if(t.length>520)score-=18;out.push({el:e,text:t,speaker:speakerFor(e),score:score,order:order});}}return"
-        +" out;};var st=window.__sudsCapV2;if(!st){st=window.__sudsCapV2={seen:new "
+        +" out;};var st=window.__mqCapV2;if(!st){st=window.__mqCapV2={seen:new "
         +"WeakMap(),base:{},latest:null,primed:false,seq:0};}var "
         +"cands=scan();if(!st.primed){for(var "
         +"i=0;i<cands.length;i++){st.seen.set(cands[i].el,cands[i].text);st.base[cands[i].text]=1;}st.primed=true;return"
@@ -1015,10 +1460,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                                     .getString("v");
                             JSONObject cap = new JSONObject(json);
                             String text = cap.optString("text", "").trim();
-                            String speaker = cap.optString("speaker", "SUDS");
+                            String speaker = cap.optString("speaker", "ASSISTANT");
                             if (text.isEmpty()) return;
                             if (isStatusCaption(text)) {
-                                // "Suds is working" etc. is state, not
+                                // "<name> is working" etc. is state, not
                                 // speech: drive the Thinking pill, never
                                 // the caption pill.
                                 if (callActive) thinking = true;
@@ -1030,8 +1475,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             captionBaseline = key;
                             String shown = text.length() > 360
                                     ? "…" + text.substring(text.length() - 360) : text;
-                            showCaption(speaker, shown, false);
-                            if ("SUDS".equals(speaker)) {
+                            showCaption("ASSISTANT".equals(speaker)
+                                    ? speakerLabel() : speaker, shown, false);
+                            if ("ASSISTANT".equals(speaker)) {
                                 lastAssistantCaptionAt = System.currentTimeMillis();
                                 thinking = false;
                             }
@@ -1247,7 +1693,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         pendingQuestion = question == null ? "" : question.trim();
         if (recTimer != null) ui.removeCallbacks(recTimer);
         recLabel.setText("● Sending…");
-        setCamStatus("Sending the clip to Suds… Still seeing through, staying in this mode.");
+        setCamStatus("Sending the clip to " + museName() + "… Still seeing through, staying in this mode.");
         voice.setMode(VoiceEngine.MODE_OFF);
         if (projectionMode) {
             stopProjectionGrab();
@@ -1305,7 +1751,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 pendingText = prompt;
                 ui.postDelayed(() -> { insertPending(false); forceSendSoon(); }, 1200);
                 setCamStatus("Clip sent" + (audioInside ? " with your question in it" : "")
-                        + ". Suds will answer in the chat; still seeing through: "
+                        + ". " + museName() + " will answer in the chat; still seeing through: "
                         + "ask something else or tap Exit camera.");
                 restartClipSoon();
             } else {
@@ -1435,7 +1881,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     private static final java.util.regex.Pattern STATUS_CAPTION =
             java.util.regex.Pattern.compile(
-            "^(suds|muse|assistant)?\\s*(is\\s+)?(i'?m\\s+|i am\\s+)?"
+            "^(muse|assistant)?\\s*(is\\s+)?(i'?m\\s+|i am\\s+)?"
             + "(working|thinking|investigating|searching|checking|"
             + "looking into|looking|reading|writing|typing|listening|"
             + "speaking|calling|connecting|loading|processing|"
@@ -1451,9 +1897,23 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             + "one moment|just a (sec|second|moment))\\b",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    static boolean isStatusCaption(String text) {
+    private boolean isStatusCaption(String text) {
         if (text == null || text.length() > 140) return false;
         String t = text.trim();
+        // "<name> is working/thinking/..." is state, not speech.
+        String n = museName();
+        if (t.length() > n.length()
+                && t.regionMatches(true, 0, n, 0, n.length())) {
+            String rest = t.substring(n.length()).trim();
+            if (isStatusCaption(rest)) return true;
+        }
+        // Any leading name + status verb (old-name status after a
+        // rename to Muse) is state, not speech.
+        if (t.matches("(?i)^[\\p{L}][\\p{L} '\\-]{0,30} is "
+                + "(working|thinking|investigating|searching|checking|"
+                + "reading|writing|typing|listening|speaking|calling|"
+                + "connecting|loading|processing|generating|waiting|"
+                + "preparing|starting|ending)\\b.*")) return true;
         return STATUS_CAPTION.matcher(t).matches()
                 || STATUS_HAS.matcher(t).find();
     }
@@ -1469,6 +1929,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (callActive && !text.toLowerCase().matches(
                 ".*(couldn't|can't|error|failed|denied|permission).*")) {
             if (micStatus != null) micStatus.setText(text);
+            // Beta9 audit: restore the real state detail afterwards,
+            // or a transient bubble (e.g. "Hey, <old name> is on")
+            // sticks under the Thinking/Speaking title indefinitely.
+            if (bubbleHide != null) ui.removeCallbacks(bubbleHide);
+            bubbleHide = this::updateMicStatus;
+            ui.postDelayed(bubbleHide, Math.max(1500, millis));
             return;
         }
         showCaption("SYSTEM", text, false);
@@ -1544,7 +2010,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                         REQ_NOTIFICATIONS);
             }
             WakeService.start(this); // foreground start; pauses until backgrounded
-            showBubble("\u2726 Hey, Suds is on \u2014 I'll keep listening if you "
+            showBubble("\u2726 Hey, " + museName() + " is on \u2014 I'll keep listening if you "
                     + "minimize this panel. Tap Wake: On to stop.", 7000);
         } else if (mode == VoiceEngine.MODE_OFF) {
             WakeService.stop(this);
@@ -1571,9 +2037,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             btnCompactWake.setText(wakeOn ? "Wake: On" : "Wake: Off");
             styleButton(btnCompactWake, wakeOn ? Color.rgb(0x0F, 0x76, 0x6E) : SURFACE_2);
         }
-        String callLabel = callActive ? "Hang up" : callStarting ? "Calling…" : "Call Suds";
+        String callLabel = callActive ? "Hang up" : callStarting ? "Calling…" : "Call " + museName();
         if (btnOpen != null) {
-            btnOpen.setText(callActive || callStarting ? "Hang up" : "Call");
+            btnOpen.setText(callActive || callStarting ? "Hang up" : "Call " + museName());
             styleButton(btnOpen, callActive || callStarting ? RED : GREEN);
             btnOpen.setTextColor(callActive || callStarting ? Color.WHITE : Color.rgb(0x06, 0x2E, 0x22));
         }
@@ -1586,6 +2052,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (btnDictate != null) {
             btnDictate.setText(dictating ? "Finish" : "Dictate");
             styleButton(btnDictate, dictating ? RED : SURFACE_2);
+        }
+        for (Button b : new Button[]{btnMute, btnCompactMute}) {
+            if (b == null) continue;
+            b.setText(micMuted ? "Unmute" : "Mute");
+            b.setContentDescription(micMuted
+                    ? "Unmute microphone in call" : "Mute microphone in call");
+            styleButton(b, micMuted ? RED : SURFACE_2);
+            b.setTextColor(micMuted ? Color.WHITE : FG);
+            b.setAlpha(callActive || callStarting ? 1f : 0.55f);
         }
         refreshHorizonButtons();
     }
@@ -1611,6 +2086,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             detail = "Camera mode — ask about what you see.";
             dot = PINK;
             fairyState = AvatarView.STATE_DICTATING;
+        } else if (callActive && micMuted) {
+            label = "Muted";
+            detail = "Mic muted \u2014 tap Unmute to talk. Call still connected.";
+            dot = RED;
+            fairyState = AvatarView.STATE_DICTATING;
         } else if (callActive && sinceCaption < 6000 && lastAssistantCaptionAt > 0) {
             label = "Speaking";
             detail = "In a call — captions are pulled from muse.ai.";
@@ -1618,7 +2098,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             fairyState = AvatarView.STATE_DICTATING;
         } else if (callActive && thinking) {
             label = "Thinking";
-            detail = "In a call — waiting for Suds.";
+            detail = "In a call — waiting for " + museName() + ".";
             dot = Color.rgb(0xFB, 0xBF, 0x24);
             fairyState = AvatarView.STATE_SENDING;
         } else if (callActive) {
@@ -1638,12 +2118,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             fairyState = AvatarView.STATE_DICTATING;
         } else if (thinking) {
             label = "Thinking";
-            detail = "Waiting for Suds to reply…";
+            detail = "Waiting for " + museName() + " to reply…";
             dot = Color.rgb(0xFB, 0xBF, 0x24);
             fairyState = AvatarView.STATE_SENDING;
         } else if (voice.getMode() == VoiceEngine.MODE_WAKE) {
             label = "Listening";
-            detail = "Say “Hey, Suds” to start a call.";
+            detail = "Say \u201cHey, " + museName() + "\u201d to start a call.";
             dot = GREEN;
             fairyState = AvatarView.STATE_WAKE_WAIT;
         } else {
@@ -1744,6 +2224,77 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * no lo encuentra, lo dice y deja el panel para tocarlo a mano. El
      * permiso de micro del WebView se concede en onPermissionRequest.
      */
+    /**
+     * Beta9 mute: disable the web call's audio tracks through the
+     * getUserMedia hook (enabled=false sends silence, call stays up,
+     * track readyState stays live so hangup detection is unaffected),
+     * and click muse.ai's own mute/unmute control when its label
+     * shows the opposite state so the web UI agrees. Wake listening
+     * is never started while muted in a call (voice stays off for
+     * the whole call, muted or not).
+     */
+    private void toggleMute() {
+        if (!callActive && !callStarting) {
+            showBubble("Start a call first \u2014 Mute works during a call.", 5000);
+            return;
+        }
+        final boolean target = !micMuted;
+        String js = "(function(){try{var target=" + target + ";var tracks=0;"
+            + "var h=window.__mqCallHook;"
+            + "if(h){h.streams.forEach(function(st){st.getAudioTracks()"
+            + ".forEach(function(t){if(t.readyState==='live'){"
+            + "t.enabled=!target;tracks++;}});});"
+            + "h.pcs.forEach(function(pc){try{pc.getSenders().forEach("
+            + "function(sd){if(sd.track&&sd.track.kind==='audio'"
+            + "&&sd.track.readyState==='live'){sd.track.enabled=!target;"
+            + "tracks++;}});}catch(e){}});}"
+            + "var clicked=false,webMuted=null;"
+            + "var els=document.querySelectorAll('button,[role=\"button\"]');"
+            + "for(var i=0;i<els.length;i++){var e=els[i];"
+            + "var l=((e.getAttribute('aria-label')||'')+' '+(e.title||'')"
+            + "+' '+(e.innerText||'')).toLowerCase();"
+            + "if(/\\bunmute\\b/.test(l)){webMuted=true;"
+            + "if(!target){e.click();clicked=true;}break;}"
+            + "if(/\\bmute\\b/.test(l)){webMuted=false;"
+            + "if(target){e.click();clicked=true;}break;}}"
+            + "return JSON.stringify({tracks:tracks,clicked:clicked,"
+            + "webMuted:webMuted});}catch(e){return JSON.stringify("
+            + "{tracks:0,clicked:false});}})()";
+        web.evaluateJavascript(js, value -> {
+            int tracks = 0; boolean clicked = false;
+            try {
+                String json = new JSONObject("{\"v\":" + value + "}")
+                        .getString("v");
+                JSONObject st = new JSONObject(json);
+                tracks = st.optInt("tracks");
+                clicked = st.optBoolean("clicked");
+            } catch (Exception ignored) {}
+            if (tracks == 0 && !clicked) {
+                showBubble("Couldn't find the call mic to "
+                        + (target ? "mute" : "unmute")
+                        + " \u2014 try the mute button in Chat.", 7000);
+                return;
+            }
+            micMuted = target;
+            // Re-assert track state after any web click settles.
+            ui.postDelayed(() -> setTrackMuted(target), 400);
+            showBubble(target ? "Mic muted. Tap Unmute to talk."
+                    : "Mic unmuted.", 4000);
+            refreshVoiceButtons();
+            updateMicStatus();
+        });
+    }
+
+    private void setTrackMuted(boolean muted) {
+        try {
+            web.evaluateJavascript("(function(){try{var h="
+                + "window.__mqCallHook;if(h){h.streams.forEach(function(st){"
+                + "st.getAudioTracks().forEach(function(t){"
+                + "if(t.readyState==='live')t.enabled=" + (!muted) + ";});});}"
+                + "return 'ok';}catch(e){return 'err';}})()", null);
+        } catch (Exception ignored) {}
+    }
+
     private void startCall() {
         if (callActive || callStarting) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -1751,12 +2302,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             prefs.edit().putInt("voiceMode", VoiceEngine.MODE_WAKE).apply();
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
                     REQ_AUDIO_VOICE);
-            showBubble("Accept the mic and say \"Hey, Suds\" again so I can call you.", 7000);
+            showBubble("Accept the mic and say \"Hey, " + museName() + "\" again so I can call you.", 7000);
             voice.setMode(VoiceEngine.MODE_WAKE);
             return;
         }
         dictating = false;
         thinking = true;
+        micMuted = false;
+        setTrackMuted(false);
         callStarting = true;
         installCallHooks();
         resetCallHook();
@@ -1807,19 +2360,19 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
 
     private static final String CALL_HOOK_JS =
         "(function(){try{var "
-        +"h=window.__sudsCallHook;if(!h){h=window.__sudsCallHook={streams:[],pcs:[],endedAt:0};}if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&!navigator.mediaDevices.__sudsWrapped){var"
+        +"h=window.__mqCallHook;if(!h){h=window.__mqCallHook={streams:[],pcs:[],endedAt:0};}if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia&&!navigator.mediaDevices.__mqWrapped){var"
         +" "
         +"orig=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=function(c){return"
         +" "
         +"orig(c).then(function(stream){h.streams.push(stream);h.endedAt=0;stream.getTracks().forEach(function(t){t.addEventListener('ended',function(){var"
         +" live=h.streams.some(function(st){return st.getTracks().some(function(x){return "
         +"x.readyState==='live';});});if(!live)h.endedAt=Date.now();});});return "
-        +"stream;});};navigator.mediaDevices.__sudsWrapped=true;}if(window.RTCPeerConnection&&!window.__sudsRtcWrapped){var"
+        +"stream;});};navigator.mediaDevices.__mqWrapped=true;}if(window.RTCPeerConnection&&!window.__mqRtcWrapped){var"
         +" Orig=window.RTCPeerConnection;var Wrapped=function(cfg){var pc=new "
         +"Orig(cfg);h.pcs.push(pc);var "
         +"check=function(){if(pc.connectionState==='closed'||pc.connectionState==='failed'||pc.iceConnectionState==='closed'||pc.iceConnectionState==='failed')h.endedAt=Date.now();};pc.addEventListener('connectionstatechange',check);pc.addEventListener('iceconnectionstatechange',check);return"
         +" "
-        +"pc;};Wrapped.prototype=Orig.prototype;try{Object.setPrototypeOf(Wrapped,Orig);}catch(e){}window.RTCPeerConnection=Wrapped;window.__sudsRtcWrapped=true;}return"
+        +"pc;};Wrapped.prototype=Orig.prototype;try{Object.setPrototypeOf(Wrapped,Orig);}catch(e){}window.RTCPeerConnection=Wrapped;window.__mqRtcWrapped=true;}return"
         +" 'hooked';}catch(e){return 'err';}})()";
 
     private static final String CALL_STATE_JS =
@@ -1848,15 +2401,16 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"tt=(te.innerText||'').trim();if(tt.length>0&&tt.length<80&&/call (has )?ended|voice call"
         +" ended|call disconnected|you hung up|call "
         +"finished/i.test(tt)&&vis(te)){endedText=true;break;}}var "
-        +"h=window.__sudsCallHook||{streams:[],pcs:[],endedAt:0};var "
+        +"h=window.__mqCallHook||{streams:[],pcs:[],endedAt:0};var "
         +"hookLive=h.streams.some(function(st){return st.getTracks().some(function(x){return "
         +"x.readyState==='live';});})||h.pcs.some(function(pc){return "
         +"pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking';});return"
         +" "
-        +"JSON.stringify({end:end,mute:mute,start:start,composer:composer,callUi:callUi,endedText:endedText,hookEnded:!!h.endedAt&&!hookLive,hookLive:hookLive});}catch(e){return"
+        +"var aLive=0,aOff=0;h.streams.forEach(function(st){st.getAudioTracks().forEach(function(t){if(t.readyState==='live'){aLive++;if(!t.enabled)aOff++;}});});return "
+        +"JSON.stringify({end:end,mute:mute,start:start,composer:composer,callUi:callUi,endedText:endedText,hookEnded:!!h.endedAt&&!hookLive,hookLive:hookLive,trackMuted:aLive>0&&aOff===aLive,audioLive:aLive});}catch(e){return"
         +" JSON.stringify({err:true});}})()";
 
-    /** Wrap getUserMedia / RTCPeerConnection so a remote hangup (Suds
+    /** Wrap getUserMedia / RTCPeerConnection so a remote hangup (your Muse
      *  ending the call via voice.end_call) is observable even if the
      *  muse.ai call UI lingers: mic tracks end and the peer
      *  connection closes. Installed on page finish and before a call
@@ -1869,7 +2423,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private void resetCallHook() {
         try {
             web.evaluateJavascript("(function(){try{var h="
-                    + "window.__sudsCallHook;if(h)h.endedAt=0;"
+                    + "window.__mqCallHook;if(h)h.endedAt=0;"
                     + "return 'ok';}catch(e){return 'err';}})()", null);
         } catch (Exception ignored) {}
     }
@@ -1889,7 +2443,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * back (two checks, after 6 s). A blank/loading page is
      * inconclusive and only counts after 30 s + 10 s of blanks, so
      * thinking/speaking (call UI present throughout) cannot false-
-     * trigger. On detection the UI resets and Hey Suds resumes if
+     * trigger. On detection the UI resets and wake listening resumes if
      * wake was on; no wake listening ever runs during the call.
      */
     private void startCallStatePoll() {
@@ -1912,6 +2466,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                         if (st.optBoolean("err")) {
                             ui.postDelayed(this, 2000);
                             return;
+                        }
+                        // Sync Mute button with real track state
+                        // (covers muting from the web UI itself).
+                        if (st.optInt("audioLive") > 0
+                                && st.optBoolean("trackMuted") != micMuted) {
+                            micMuted = st.optBoolean("trackMuted");
+                            refreshVoiceButtons();
+                            updateMicStatus();
                         }
                         boolean inCall = st.optBoolean("end")
                                 || st.optBoolean("mute")
@@ -1946,11 +2508,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         ui.postDelayed(callStatePoll, 2000);
     }
 
-    /** The web call ended without the user tapping Hang up (e.g. the assistant
-     *  hung up remotely): reset to idle and resume Hey Suds. Never
+    /** The web call ended without the user tapping Hang up (e.g. their Muse
+     *  hung up remotely): reset to idle and resume wake listening. Never
      *  clicks anything on the page -- the start button may be back. */
     private void handleRemoteCallEnded() {
         if (!callActive && !callStarting) return;
+        micMuted = false;
         callActive = false;
         callStarting = false;
         thinking = false;
@@ -1959,7 +2522,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (callPoll != null) ui.removeCallbacks(callPoll);
         restoreWebAvatar();
         showCaption("SYSTEM",
-                "Call ended. Say \u201cHey, Suds\u201d for another.", false);
+                "Call ended. Say \u201cHey, " + museName() + "\u201d for another.", false);
         restoreWake();
         updateMicStatus();
     }
@@ -1971,6 +2534,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         callStarting = false;
         thinking = false;
         boolean was = callActive;
+        micMuted = false;
         callActive = false;
         voice.setMode(VoiceEngine.MODE_OFF);
         web.evaluateJavascript(callButtonJs(false), value -> {
@@ -1979,7 +2543,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 showBubble("Couldn't find the hang-up button on the web: "
                         + "open Chat and hang up from there.", 9000);
             } else {
-                showBubble("Call ended. Say \"Hey, Suds\" for another.", 6000);
+                showBubble("Call ended. Say \"Hey, " + museName() + "\" for another.", 6000);
             }
         });
         restoreWake();
@@ -2041,6 +2605,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     // ------------------------------------------------- dictado -> compositor
 
     private void insertPending(boolean fromVoice) {
+        insertPending(fromVoice, false);
+    }
+
+    private void insertPending(boolean fromVoice, boolean forceSend) {
         if (pendingText == null || pendingText.isEmpty()) return;
         String text = pendingText;
         String js = "(function(){try{"
@@ -2064,7 +2632,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         web.evaluateJavascript(js, value -> {
             if (value != null && value.contains("ok")) {
                 showBubble("\"" + text + "\"  ✓", 5000);
-                if (autoSendBox.isChecked()) startSendCountdown();
+                if (forceSend) {
+                    // Quick prompt: send now (composer filled ok).
+                    ui.postDelayed(this::sendInWeb, 700);
+                } else if (autoSendBox.isChecked()) startSendCountdown();
             } else {
                 showBubble("\"" + text + "\"\nCan't find the text box: open Chat and paste or copy it.", 9000);
             }
@@ -2162,7 +2733,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private void copyPending() {
         if (pendingText == null || pendingText.isEmpty()) return;
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("Suds dictation", pendingText));
+        cm.setPrimaryClip(ClipData.newPlainText("Muse dictation", pendingText));
         Toast.makeText(this, "Dictation copied", Toast.LENGTH_SHORT).show();
     }
 
@@ -2513,7 +3084,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception e) {
-            return "5.0-beta6";
+            return "5.0-beta10";
         }
     }
 
@@ -2523,7 +3094,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             return android.os.Build.VERSION.SDK_INT >= 28
                     ? info.getLongVersionCode() : info.versionCode;
         } catch (Exception e) {
-            return 20;
+            return 23;
         }
     }
 
@@ -2588,15 +3159,20 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         return null;
     }
 
-    private void checkForUpdates() {
+    private void checkForUpdates() { checkForUpdates(false); }
+
+    /** Beta9 quiet=true: launch check. Only an available update
+     *  speaks up; everything else (up to date, private-repo 404,
+     *  offline) is silent. No auto download/install either way. */
+    private void checkForUpdates(boolean quiet) {
         if (updateBusy) {
-            showBubble("Already checking for updates\u2026", 4000);
+            if (!quiet) showBubble("Already checking for updates\u2026", 4000);
             return;
         }
         final boolean betaChannel = betaChannelEnabled();
         final String channel = betaChannel ? "Beta" : "Stable";
         updateBusy = true;
-        showBubble("Checking GitHub Releases (" + channel
+        if (!quiet) showBubble("Checking GitHub Releases (" + channel
                 + " channel) for updates\u2026", 6000);
         new Thread(() -> {
             try {
@@ -2638,7 +3214,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 if (release == null) {
                     ui.post(() -> {
                         updateBusy = false;
-                        showBubble("No installable " + channel
+                        if (!quiet) showBubble("No installable " + channel
                                 + " release found yet.", 7000);
                     });
                     return;
@@ -2650,7 +3226,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 if (tag.isEmpty() || apkAsset == null) {
                     ui.post(() -> {
                         updateBusy = false;
-                        showBubble("No installable update release found yet.", 7000);
+                        if (!quiet) showBubble(
+                                "No installable update release found yet.", 7000);
                     });
                     return;
                 }
@@ -2658,8 +3235,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 if (compareVersions(tag, current) <= 0) {
                     ui.post(() -> {
                         updateBusy = false;
-                        showBubble("Muse Quest " + current + " is up to date on the "
-                                + channel + " channel.", 7000);
+                        if (!quiet) showBubble("Muse Quest " + current
+                                + " is up to date on the " + channel
+                                + " channel.", 7000);
                     });
                     return;
                 }
@@ -2686,17 +3264,18 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             } catch (java.io.FileNotFoundException e) {
                 ui.post(() -> {
                     updateBusy = false;
-                    showBubble("Update channel is not live yet ("
+                    if (!quiet) showBubble("Update channel is not live yet ("
                             + UPDATE_OWNER + "/" + UPDATE_REPO
                             + "). This beta is ready once the repo exists.", 9000);
                 });
             } catch (Exception e) {
                 ui.post(() -> {
                     updateBusy = false;
-                    showBubble("Couldn't check for updates. Check Wi-Fi and try again.", 8000);
+                    if (!quiet) showBubble("Couldn't check for updates. "
+                            + "Check Wi-Fi and try again.", 8000);
                 });
             }
-        }, "suds-update-check").start();
+        }, "mq-update-check").start();
     }
 
     private String fetchJsonText(String url) throws Exception {
@@ -2742,7 +3321,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 java.io.File dir = new java.io.File(getCacheDir(), "updates");
                 //noinspection ResultOfMethodCallIgnored
                 dir.mkdirs();
-                java.io.File apk = new java.io.File(dir, "suds-update.apk");
+                java.io.File apk = new java.io.File(dir, "mq-update.apk");
                 java.net.HttpURLConnection conn =
                         (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
                 conn.setConnectTimeout(20000);
@@ -2780,7 +3359,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     showBubble("Update download failed. Nothing was installed.", 8000);
                 });
             }
-        }, "suds-update-download").start();
+        }, "mq-update-download").start();
     }
 
     /** Verify size/hash when provided, package, newer version, same signer. */
@@ -2862,7 +3441,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             int sessionId = installer.createSession(params);
             try (PackageInstaller.Session session = installer.openSession(sessionId);
                  java.io.InputStream in = new java.io.FileInputStream(apk);
-                 java.io.OutputStream out = session.openWrite("suds-update", 0, apk.length())) {
+                 java.io.OutputStream out = session.openWrite("mq-update", 0, apk.length())) {
                 byte[] buf = new byte[65536];
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
@@ -2988,7 +3567,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
     }
 
-    /** Background service heard "Hey, Suds" and brought us forward. */
+    /** Background service heard the wake phrase and brought us forward. */
     private void handleWakeLaunch(Intent intent) {
         boolean camera = intent.getBooleanExtra(WakeService.EXTRA_CAMERA, false);
         intent.removeExtra(WakeService.EXTRA_WAKE);
@@ -3048,6 +3627,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             captureAndAsk();
         }
         if (pendingAudio == null && !callActive) voice.setPaused(false);
+        // Beta9 audit: name-bearing surfaces re-render on resume.
+        if (lastCaptionSpeaker != null && !"YOU".equals(lastCaptionSpeaker)
+                && !"SYSTEM".equals(lastCaptionSpeaker)) {
+            lastCaptionSpeaker = speakerLabel();
+        }
+        refreshCaptionCards();
+        refreshVoiceButtons();
         updateMicStatus();
     }
 
