@@ -1,80 +1,104 @@
 # Muse Quest
 
-Unofficial Meta Quest panel for Muse with wake-word access and live captions.
+An unofficial Horizon OS panel app for Meta Quest that brings Muse
+(muse.ai) into the headset as a floating panel with a cleaner UI,
+live captions, and offline wake-word access.
 
-> **Unofficial project.** Muse Quest is not affiliated with, endorsed by, or
-> supported by Meta. It is a community panel app that loads
-> [muse.ai](https://muse.ai) in a Quest window, so you talk to your own
-> Muse, with your own account and memory.
+> **Unofficial project.** Muse Quest is not affiliated with, endorsed
+> by, or supported by Meta or the Muse team. It loads muse.ai in a
+> WebView, so it is your real Muse account, memory, and conversation —
+> not a separate assistant.
 
-## Based on Musse Quest
+## Credit / origin
 
-This project was originally based on
-[**Musse Quest**](https://github.com/z1-Ezz/musse-quest) by
-[z1-Ezz](https://github.com/z1-Ezz) (MIT licensed, copyright Z). The shell,
-UI, captions, and updater have since been rebuilt, but the original project is
-where this started — thank you. See [LICENSE](LICENSE).
+Muse Quest was originally based on **Musse Quest** by **Z**
+([@z1-Ezz](https://github.com/z1-Ezz),
+https://github.com/z1-Ezz/musse-quest), an open-source Horizon OS panel
+app. The WebView wrapper, offline Vosk wake-word integration, camera
+path, and background wake service lineage come from that project; the
+V5 shell/UI, caption reader, call-state handling, settings, and
+self-update channel were rebuilt for Muse Quest. The upstream MIT
+license is kept in [LICENSE](LICENSE) (© 2026 Z).
 
-## Features
+## What it does
 
-- **Clean Quest panel** around muse.ai — dark liquid-glass UI, resizable
-  portrait or landscape, compact popup and expanded chat views.
-- **"Hey, Suds" wake word** (offline, on-device) to start a call hands-free,
-  including a background listening service while the panel is minimized.
-- **Live captions** pulled into the compact popup while you talk, so you can
-  read replies without opening the full chat.
-- **Call controls**: call/hang up, dictation, camera, captions toggle, and a
-  Settings menu.
-- **In-app updates** from this repo's GitHub Releases (see below).
-
-## Install
-
-Muse Quest is sideloaded — it is not on the Meta Horizon Store.
-
-1. Enable **developer mode** on your Quest (Meta Horizon mobile app →
-   your headset → Developer mode) and set up
-   [SideQuest](https://sidequestvr.com/) or `adb`.
-2. Download the latest APK from
-   [Releases](https://github.com/mickeygz1313-art/muse-quest/releases).
-3. Sideload it, then launch it from **Unknown Sources** in your Quest library.
-4. Sign in to muse.ai inside the panel.
-
-Package name: `io.github.mickeygz1313.musequest`
+- Loads muse.ai inside a resizable 2D panel on Horizon OS
+  (default 420×640dp, minimum 320×500dp, portrait or landscape).
+- Dark liquid-glass UI on a plain black background: presence card,
+  caption pill in the compact popup, caption dock in expanded view,
+  large labelled controls, small Wake button up top.
+- Offline wake word ("Hey, Suds") using [Vosk](https://alphacephei.com/vosk/)
+  to start a voice call, including from the minimized panel via a
+  background microphone service. It cannot pop over immersive apps
+  like "Hey Meta" — Horizon OS does not allow that for sideloaded
+  panel apps.
+- Live captions pulled from the muse.ai page into the compact popup
+  while the panel/WebView stays alive. Captions are best-effort DOM
+  extraction: if muse.ai does not expose spoken call text in the
+  page, the app cannot invent it, and a closed/killed app has no
+  caption source.
+- No app-generated call-start beep; muse.ai's own call noise plays.
+- "What am I seeing?" camera mode using the Horizon OS Passthrough
+  Camera API (Quest 3/3S), with a MediaProjection fallback.
 
 ## Updates: stable and beta channels
 
-The app can check this repo for updates in **Settings → Check for updates**.
-When a newer release exists it offers to download it and opens the Quest
-installer — you tap Install/Update once (sideloaded apps cannot install
-silently).
+Settings contains **Check for updates** and a **Beta channel** toggle.
 
-- **Stable channel** (default): normal GitHub releases only.
-- **Beta channel**: turn on **Settings → Beta channel** to also receive
-  prerelease builds. Betas land here first and may be rough.
+- **Stable channel** (toggle off): checks GitHub Releases
+  `/releases/latest`, which is the most recent non-prerelease release.
+- **Beta channel** (toggle on): checks the releases list, which
+  includes prereleases, and offers the newest applicable build.
 
-Releases are signed with the same key, so updates install over the previous
-version and keep your sign-in.
+Beta builds default the toggle on; stable builds default it off.
+Toggling never downloads anything by itself. When an update is
+offered, the app downloads only after you tap Update, verifies the
+package name, a newer versionCode, the release size/SHA-256 digest
+when GitHub provides them, and an exact signing-certificate match,
+then hands the APK to the Android installer for your confirmation.
+A sideloaded app cannot silently self-install, and switching from
+Beta back to Stable never downgrades.
 
-## Honest limits
+Release convention: stable releases are normal GitHub Releases;
+beta releases are marked **prerelease**. Every release bumps
+versionCode monotonically and is signed with the same key.
 
-- **Captions are best-effort.** There is no caption stream from muse.ai; the
-  app reads live conversation text out of the page. If Muse changes its page
-  layout, captions can break until the app is updated. Captions only work
-  while the panel/web app is alive — a fully closed app has nothing to read.
-- **Background wake word cannot pop over immersive apps** the way "Hey Meta"
-  does. Horizon OS may suspend the listening service in games or sleep. While
-  a call is running, wake-word listening is off — the call owns the mic.
-- This is a panel around the website, not a native Muse client. Anything the
-  website can't do in a Quest browser window, this app can't do either.
+## Install
 
-## Building from source
+Developer mode and sideloading are required (e.g. SideQuest or
+`adb install`). Note: Muse Quest uses package
+`io.github.mickeygz1313.musequest`. Builds before the rename used a
+different package, so the first Muse Quest install is a fresh app —
+sign into muse.ai again; the old app stays until you uninstall it,
+and the in-app updater cannot migrate across package names.
 
-Source is being cleaned up for public release and will land in this repo.
-You will need an Android SDK/JDK setup for Quest (arm64), your own signing
-key, and the offline wake-word model, which is **not** included in this repo.
-Never commit signing keys, keystore passwords, APKs, or model archives —
-see [.gitignore](.gitignore).
+## Build
+
+No Gradle required. The build script downloads a minimal toolchain
+(JDK 17, Android platform 34, build-tools 34) plus Vosk/JNA
+dependencies, compiles with `aapt2` + `javac` + `d8`, and signs
+the APK:
+
+```bash
+./build.sh
+```
+
+The signing key is generated locally on first build under `signing/`
+and is never committed (see `.gitignore`). Keep it safe: updates
+must be signed with the same key as the installed build. The bundled
+Vosk voice model zip is likewise not committed; verify its
+redistribution terms or fetch it at build/first run for public builds.
+
+## Privacy
+
+The app talks to muse.ai only (plus GitHub's API when you check for
+updates). Camera clips are captured only when you explicitly ask
+("what am I seeing?") or tap the camera button, and are sent to your
+own Muse session. No analytics, no third-party trackers.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Original Musse Quest code remains copyright Z.
+[MIT](LICENSE) © 2026 Z (upstream Musse Quest; see Credit above).
+
+Third-party components keep their own licenses: Vosk and JNA are
+Apache-2.0 and are downloaded at build time, not vendored here.
