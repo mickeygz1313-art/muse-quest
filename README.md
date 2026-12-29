@@ -9,6 +9,15 @@ live captions, and offline wake-word access.
 > WebView, so it is your real Muse account, memory, and conversation —
 > not a separate assistant.
 
+## Meta Quest Muse client
+
+Looking for a Meta Quest Muse client? Muse Quest is a sideloaded
+Android APK for Quest 3 / Quest 3S on Horizon OS: a floating panel
+for muse.ai with an offline "Hey, <name>" wake word, live captions,
+voice calls, and a compact popup you can summon without taking the
+headset off. It is not an official Muse app — there isn't one for
+Quest — it's a community client that wraps your own Muse session.
+
 ## Credit / origin
 
 Muse Quest was originally based on **Musse Quest** by **Z**
@@ -127,7 +136,16 @@ your Muse's name on first launch. Leave the **Beta channel** toggle
 off to stay on stable builds; turn it on only if you want prerelease
 betas (which may have rough edges) as soon as they are posted.
 
-## Install
+## How to install Muse on Meta Quest
+
+1. Enable developer mode on your Quest (Meta Horizon phone app →
+   headset settings), if you haven't already.
+2. Download the newest stable `Muse-Quest-*.apk` from
+   [Releases](https://github.com/mickeygz1313-art/muse-quest/releases).
+3. Sideload it with SideQuest, or `adb install Muse-Quest-1.0.apk`.
+4. Open **Muse Quest** in the headset (it lives under Unknown
+   Sources / your app library), sign into muse.ai, and set your
+   Muse's name on first launch.
 
 Developer mode and sideloading are required (e.g. SideQuest or
 `adb install`). Note: Muse Quest uses package
@@ -166,7 +184,7 @@ If something goes wrong with a beta or stable release, email
 [sudsy@muse.ai](mailto:sudsy@muse.ai) with the subject line
 **Muse Quest issues**. Include the app version (shown at the top
 of the app, e.g. Muse Quest 1.0) and what happened.
-Support is best-effort and that inbox is checked daily.
+Support is best-effort and that inbox is not monitored promptly,
 so a reply may take a while.
 
 ## License
