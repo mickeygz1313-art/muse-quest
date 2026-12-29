@@ -9,6 +9,26 @@ live captions, and offline wake-word access.
 > WebView, so it is your real Muse account, memory, and conversation —
 > not a separate assistant.
 
+## Download / Beta channel
+
+Get the APK from the
+[Releases page](https://github.com/mickeygz1313-art/muse-quest/releases).
+
+- **Beta channel:** beta builds are published as GitHub
+  **prereleases** (for example the `v5.0-beta6` prerelease). To receive
+  beta updates in the app, open **Settings** and turn on
+  **Beta channel**, then use **Check for updates**.
+- **Stable channel:** with **Beta channel** off in Settings, the app
+  only offers normal (non-prerelease) stable releases.
+
+First install is a fresh sideload: developer mode must be on, and you
+install the APK yourself (e.g. SideQuest or `adb install`), then sign
+into muse.ai in the app. Muse Quest uses its own package
+(`io.github.mickeygz1313.musequest`), so it installs beside any older
+Suds/Musse build rather than replacing it — uninstall the old app once
+Muse Quest checks out. After that, updates come through the channel
+you picked above.
+
 ## Credit / origin
 
 Muse Quest was originally based on **Musse Quest** by **Z**
