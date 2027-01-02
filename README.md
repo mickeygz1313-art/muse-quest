@@ -63,7 +63,9 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
   removed in Beta 4 now that the in-call freeze is fixed,
   including panel size presets and a hidden extra for anyone
   who names their Muse just right; the wake-phrase
-  sensitivity slider stays removed. versionCode: 58
+  sensitivity slider stays removed. Call timer no longer
+  sticks after returning to the panel mid-call and ticks
+  smoothly each second. versionCode: 58
 - **1.2 Beta 5** (prerelease): In-call freeze follow-up. The
   Beta 4 timer fix was in the published APK but the panel still
   froze ~17 s into calls, so Beta 5 cuts the remaining in-call

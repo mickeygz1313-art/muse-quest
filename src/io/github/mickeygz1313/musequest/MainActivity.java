@@ -2529,11 +2529,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     };
     private boolean callTimerArmed = false;
     private void refreshCallTimer() {
-        boolean show = (callActive || callStarting) && callStartedAt > 0;
+        boolean show = (callActive || callStarting)
+                && callStartedElapsed > 0;
         String text = "";
         if (show) {
             long sec = Math.max(0,
-                    (System.currentTimeMillis() - callStartedAt) / 1000);
+                    (android.os.SystemClock.elapsedRealtime()
+                            - callStartedElapsed) / 1000);
             text = "  " + (sec >= 3600
                     ? String.format(java.util.Locale.US, "%d:%02d:%02d",
                             sec / 3600, (sec / 60) % 60, sec % 60)
@@ -2567,7 +2569,17 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             callTimerCompact.setVisibility(vis);
         if (show && !callTimerArmed) {
             callTimerArmed = true;
-            ui.postDelayed(callTimerTickRunnable, 1000);
+            // Beta6: align the tick to the next whole second of
+            // call time instead of a flat 1000 ms from whenever
+            // this ran. A flat delay drifts and, under main-
+            // thread load, lands late so the display jumps
+            // several seconds at once; aligning flips the text
+            // exactly once per second, live.
+            long elapsed = android.os.SystemClock.elapsedRealtime()
+                    - callStartedElapsed;
+            long delay = 1000L - (elapsed % 1000L);
+            if (delay < 50L) delay += 1000L;
+            ui.postDelayed(callTimerTickRunnable, delay);
         } else if (!show && callTimerArmed) {
             callTimerArmed = false;
             ui.removeCallbacks(callTimerTickRunnable);
@@ -3710,6 +3722,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private int callUiGoneChecks = 0;
     private int callDiscChecks = 0;
     private long callStartedAt = 0;
+    private long callStartedElapsed = 0; // elapsedRealtime base for timer
     private boolean callStatePolling = false;
     private int callPollGeneration = 0;
 
@@ -3822,6 +3835,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         callUiGoneChecks = 0;
         callDiscChecks = 0;
         callStartedAt = System.currentTimeMillis();
+        callStartedElapsed = android.os.SystemClock.elapsedRealtime();
         installCallHooks();
         callStatePoll = new Runnable() {
             @Override public void run() {
@@ -5621,9 +5635,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         scheduleUpdateCheck();
     };
     private void scheduleUpdateCheck() {
+        // Beta6 fix: this used to also removeCallbacks(
+        // clockBatteryTick) and (callTimerTickRunnable) -- stray
+        // copy-paste. onResume calls this, so returning to the
+        // panel mid-call killed the timer tick while
+        // callTimerArmed stayed true and refreshCallTimer never
+        // re-armed: timer stuck (seen at 39 s), call fine.
         ui.removeCallbacks(scheduledUpdateCheck);
-        ui.removeCallbacks(clockBatteryTick);
-        ui.removeCallbacks(callTimerTickRunnable);
         long delay = nextUpdateBoundaryMs() - System.currentTimeMillis();
         ui.postDelayed(scheduledUpdateCheck, Math.max(1000L, delay));
     }
@@ -6175,6 +6193,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     @Override
     protected void onPause() {
         activityResumed = false;
+        // Beta6: no timer ticks while panel hidden; onResume's
+        // updateMicStatus -> refreshCallTimer re-arms one chain.
+        ui.removeCallbacks(callTimerTickRunnable);
+        callTimerArmed = false;
         if (cameraMode && clipRecorder != null) clipRecorder.discard();
         CookieManager.getInstance().flush();
         cancelCountdown();
