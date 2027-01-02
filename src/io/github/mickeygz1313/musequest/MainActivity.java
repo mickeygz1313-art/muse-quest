@@ -325,7 +325,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 6");
+        title.setText("Muse Quest 1.2 Beta 7");
         title.setTextColor(FG);
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -334,7 +334,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 6");
+        beta.setText("Muse Quest 1.2 Beta 7");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -553,14 +553,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         // update speaks up (dialog); up-to-date, private-repo 404 and
         // network failures are silent. Nothing auto-downloads.
         ui.postDelayed(() -> {
-            launchUpdateCheckDone = true;
             if (!isFinishing()
                     && prefs.getBoolean("onboardingDone", false))
                 checkForUpdates(true);
         }, 4000);
-        // 1.2 Beta4: also quiet-check at midnight and noon local
-        // time while this process is alive (see scheduleUpdateCheck).
-        scheduleUpdateCheck();
         // Beta17: polished onboarding, fresh installs only.
         // Upgraders (name already set) are marked done silently.
         maybeShowOnboarding();
@@ -1030,7 +1026,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 6");
+        title.setText("Muse Quest 1.2 Beta 7");
         title.setTextColor(FG);
         title.setTextSize(26);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1039,7 +1035,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 6");
+        beta.setText("Muse Quest 1.2 Beta 7");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -2067,7 +2063,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             : Color.argb(90, 0x80, 0x8C, 0x9A)));
             card.setElevation(dp(6));
             TextView t = new TextView(this);
-            t.setText("Muse Quest 1.2 Beta 6");
+            t.setText("Muse Quest 1.2 Beta 7");
             t.setTextSize(15);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2507,43 +2503,6 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         showGlassSheet("Wake phrase opens", null, body,
                 null, null, "Back", () -> refreshSettings(), true);
     }
-    private String panelSizePreset() {
-        return prefs.getString("panelSizePreset", "Medium");
-    }
-    private void showPanelSizeDialog() {
-        LinearLayout body = glassBody();
-        String[][] presets = {{"Small", "640 \u00d7 500"},
-                {"Medium", "800 \u00d7 620"}, {"Large", "1024 \u00d7 720"}};
-        for (String[] pr : presets) {
-            final String name = pr[0];
-            glassRow(body, name, pr[1]
-                    + (name.equals(panelSizePreset()) ? "  \u2713" : ""),
-                    () -> {
-                        prefs.edit().putString("panelSizePreset", name).apply();
-                        applyPanelSizePreset(name);
-                        refreshSettings();
-                    });
-        }
-        showGlassSheet("Panel size", null, body,
-                null, null, "Back", () -> refreshSettings(), true);
-    }
-    /** 1.2 Beta1, restored Beta6: ask Horizon for the preset panel
-     *  size, then hand geometry back to Horizon (MATCH_PARENT) so
-     *  dragging the panel still works. Horizon may ignore/clamp. */
-    private void applyPanelSizePreset(String name) {
-        int w = "Small".equals(name) ? 640 : "Large".equals(name) ? 1024 : 800;
-        int h = "Small".equals(name) ? 500 : "Large".equals(name) ? 720 : 620;
-        try {
-            getWindow().setLayout(dp(w), dp(h));
-            ui.postDelayed(() -> {
-                WindowManager.LayoutParams lp = getWindow().getAttributes();
-                lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-                lp.height = WindowManager.LayoutParams.MATCH_PARENT;
-                getWindow().setAttributes(lp);
-            }, 1500);
-            showBubble("Panel size: " + name, 3000);
-        } catch (Throwable ignored) {}
-    }
     private void refreshSudsMode() {
         if (sudsView == null) return;
         boolean on = prefs.getBoolean("sudsMode", false)
@@ -2642,7 +2601,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         glassRow(body, "Wake phrase",
                 wakeOpensCall() ? "Straight into call" : "Panel only",
                 () -> showSettingsCategory("Wake phrase"));
-        glassRow(body, "Panel", panelSizePreset(),
+        glassRow(body, "Panel", null,
                 () -> showSettingsCategory("Panel"));
         glassRow(body, "Calls", null,
                 () -> showSettingsCategory("Calls"));
@@ -2744,8 +2703,6 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     refreshClockBattery();
                     refreshSettings();
                 });
-        glassRow(body, "Panel size", panelSizePreset(),
-                () -> showPanelSizeDialog());
         glassToggle(body, "Quick prompts",
                 "One-tap prompt buttons in the panel",
                 quickPromptsEnabled(), next -> {
@@ -3640,13 +3597,19 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      * permiso de micro del WebView se concede en onPermissionRequest.
      */
     /**
-     * Beta9 mute: disable the web call's audio tracks through the
-     * getUserMedia hook (enabled=false sends silence, call stays up,
-     * track readyState stays live so hangup detection is unaffected),
-     * and click muse.ai's own mute/unmute control when its label
-     * shows the opposite state so the web UI agrees. Wake listening
-     * is never started while muted in a call (voice stays off for
-     * the whole call, muted or not).
+     * Beta9 mute, fixed next beta (Mickey, Beta6 test): muting
+     * from the app also silenced the assistant's voice. The old
+     * code ALSO clicked muse.ai's own mute/unmute control,
+     * matched by the first button label containing "mute" --
+     * that can land on an output/speaker mute instead of the
+     * mic, killing incoming audio. Now mute touches ONLY the
+     * local microphone: getUserMedia audio tracks from the hook
+     * plus RTC senders whose track id matches one of those mic
+     * tracks. Receiver/remote tracks and page buttons are never
+     * touched, so the assistant keeps talking. Trade-off: the
+     * web call UI won't show muted; our button/timer do, and
+     * the call-state poll still syncs if the user mutes in Chat.
+     * Wake listening is never started while muted in a call.
      */
     private void toggleMute() {
         if (!callActive && !callStarting) {
@@ -3655,43 +3618,31 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
         final boolean target = !micMuted;
         String js = "(function(){try{var target=" + target + ";var tracks=0;"
-            + "var h=window.__mqCallHook;"
+            + "var h=window.__mqCallHook;var ids={};"
             + "if(h){h.streams.forEach(function(st){st.getAudioTracks()"
-            + ".forEach(function(t){if(t.readyState==='live'){"
+            + ".forEach(function(t){ids[t.id]=1;"
+            + "if(t.readyState==='live'){"
             + "t.enabled=!target;tracks++;}});});"
             + "h.pcs.forEach(function(pc){try{pc.getSenders().forEach("
-            + "function(sd){if(sd.track&&sd.track.kind==='audio'"
+            + "function(sd){if(sd.track&&ids[sd.track.id]"
             + "&&sd.track.readyState==='live'){sd.track.enabled=!target;"
             + "tracks++;}});}catch(e){}});}"
-            + "var clicked=false,webMuted=null;"
-            + "var els=document.querySelectorAll('button,[role=\"button\"]');"
-            + "for(var i=0;i<els.length;i++){var e=els[i];"
-            + "var l=((e.getAttribute('aria-label')||'')+' '+(e.title||'')"
-            + "+' '+(e.innerText||'')).toLowerCase();"
-            + "if(/\\bunmute\\b/.test(l)){webMuted=true;"
-            + "if(!target){e.click();clicked=true;}break;}"
-            + "if(/\\bmute\\b/.test(l)){webMuted=false;"
-            + "if(target){e.click();clicked=true;}break;}}"
-            + "return JSON.stringify({tracks:tracks,clicked:clicked,"
-            + "webMuted:webMuted});}catch(e){return JSON.stringify("
-            + "{tracks:0,clicked:false});}})()";
+            + "return JSON.stringify({tracks:tracks});}"
+            + "catch(e){return JSON.stringify({tracks:0});}})()";
         web.evaluateJavascript(js, value -> {
-            int tracks = 0; boolean clicked = false;
+            int tracks = 0;
             try {
                 String json = new JSONObject("{\"v\":" + value + "}")
                         .getString("v");
-                JSONObject st = new JSONObject(json);
-                tracks = st.optInt("tracks");
-                clicked = st.optBoolean("clicked");
+                tracks = new JSONObject(json).optInt("tracks");
             } catch (Throwable ignored) {}
-            if (tracks == 0 && !clicked) {
+            if (tracks == 0) {
                 showBubble("Couldn't find the call mic to "
                         + (target ? "mute" : "unmute")
                         + " \u2014 try the mute button in Chat.", 7000);
                 return;
             }
             micMuted = target;
-            // Re-assert track state after any web click settles.
             ui.postDelayed(() -> setTrackMuted(target), 400);
             showBubble(target ? "Mic muted. Tap Unmute to talk."
                     : "Mic unmuted.", 4000);
@@ -5605,6 +5556,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (tag.equals("1.2-beta4")) return 56;
         if (tag.equals("1.2-beta6")) return 58;
         if (tag.equals("1.2-beta5")) return 57;
+        if (tag.equals("1.2-beta7")) return 59;
         java.util.regex.Matcher b = java.util.regex.Pattern
                 .compile("1\\.1-beta(\\d+)").matcher(tag);
         if (b.matches()) return 32 + Long.parseLong(b.group(1));
@@ -5681,68 +5633,6 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                                 Toast.LENGTH_LONG).show();
                     }
                 });
-    }
-
-    // 1.2 Beta4 scheduled update checks: midnight + noon local.
-    // A plain Handler on the main looper -- no alarm permission, no
-    // wakeups of a dead process. If the process/panel was gone at
-    // the boundary, onResume catches up (last check older than the
-    // most recent boundary). Quiet: only an available update
-    // surfaces, same sheet as the launch check.
-    private boolean launchUpdateCheckDone = false;
-    private final Runnable scheduledUpdateCheck = () -> {
-        if (isFinishing()) return;
-        if (callActive || callStarting) {
-            // Don't drop an update sheet over a live call; retry
-            // shortly, still inside this boundary's window.
-            ui.postDelayed(this.scheduledUpdateCheck, 5 * 60 * 1000L);
-            return;
-        }
-        if (prefs.getBoolean("onboardingDone", false))
-            checkForUpdates(true);
-        scheduleUpdateCheck();
-    };
-    private void scheduleUpdateCheck() {
-        // Beta6 fix: this used to also removeCallbacks(
-        // clockBatteryTick) and (callTimerTickRunnable) -- stray
-        // copy-paste. onResume calls this, so returning to the
-        // panel mid-call killed the timer tick while
-        // callTimerArmed stayed true and refreshCallTimer never
-        // re-armed: timer stuck (seen at 39 s), call fine.
-        ui.removeCallbacks(scheduledUpdateCheck);
-        long delay = nextUpdateBoundaryMs() - System.currentTimeMillis();
-        ui.postDelayed(scheduledUpdateCheck, Math.max(1000L, delay));
-    }
-    /** Next local 00:00 or 12:00 strictly after now. */
-    private long nextUpdateBoundaryMs() {
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        c.set(java.util.Calendar.MINUTE, 0);
-        c.set(java.util.Calendar.SECOND, 0);
-        c.set(java.util.Calendar.MILLISECOND, 0);
-        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
-        if (h < 12) c.set(java.util.Calendar.HOUR_OF_DAY, 12);
-        else {
-            c.set(java.util.Calendar.HOUR_OF_DAY, 0);
-            c.add(java.util.Calendar.DAY_OF_YEAR, 1);
-        }
-        return c.getTimeInMillis();
-    }
-    /** Most recent local 00:00/12:00 at or before now. */
-    private long lastUpdateBoundaryMs() {
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        c.set(java.util.Calendar.MINUTE, 0);
-        c.set(java.util.Calendar.SECOND, 0);
-        c.set(java.util.Calendar.MILLISECOND, 0);
-        c.set(java.util.Calendar.HOUR_OF_DAY,
-                c.get(java.util.Calendar.HOUR_OF_DAY) < 12 ? 0 : 12);
-        return c.getTimeInMillis();
-    }
-    private void maybeCatchUpUpdateCheck() {
-        if (!launchUpdateCheckDone || isFinishing()
-                || callActive || callStarting
-                || !prefs.getBoolean("onboardingDone", false)) return;
-        long last = prefs.getLong("lastUpdateCheckAt", 0L);
-        if (last < lastUpdateBoundaryMs()) checkForUpdates(true);
     }
 
     private void checkForUpdates() { checkForUpdates(false); }
@@ -6345,15 +6235,10 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
         refreshVoiceButtons();
         updateMicStatus();
-        // 1.2 Beta4: missed midnight/noon while away -> catch up;
-        // re-arm in case the clock/timezone moved.
-        maybeCatchUpUpdateCheck();
-        scheduleUpdateCheck();
     }
 
     @Override
     protected void onDestroy() {
-        ui.removeCallbacks(scheduledUpdateCheck);
         cleanupSignInBanner();
         if (clipRecorder != null) clipRecorder.discard();
         releaseProjection();

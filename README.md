@@ -59,6 +59,12 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
 - **Mute** button right of the Call/Hang up button in both views (~1/8 width, red when muted): mutes
   your mic during a call without hanging up (red **Unmute** +
   "Muted" presence state while muted; resets on hangup).
+- **1.2 Beta 7** (prerelease): Mute fix — muting from the app
+  could also mute your Muse's voice; mute now touches only
+  your microphone. Panel size presets removed (they fought
+  Horizon OS for the panel size). Midnight/noon scheduled
+  update checks removed; manual Check for updates and the
+  quiet launch check stay. versionCode: 59
 - **1.2 Beta 6** (prerelease): Restored a couple of things
   removed in Beta 4 now that the in-call freeze is fixed,
   including panel size presets and a hidden extra for anyone
