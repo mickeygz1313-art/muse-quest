@@ -1,22 +1,35 @@
 package io.github.mickeygz1313.musequest;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.Base64;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.os.SystemClock;
 import android.view.View;
+import android.view.animation.AccelerateDecelerateInterpolator;
 
 /**
- * 1.2 Beta1 Suds mode easter egg: a little bull terrier drawn with
- * plain shapes (no photo/AI art) sitting in the panel corner.
- * Bobs gently, ears perk and head tilts with mic level while the
- * user talks; a red dot shows when muted in a call.
+ * 1.2 Beta6 Suds mode easter egg, restored after the Beta4 removal
+ * (the freeze turned out to be the call timer, fixed in Beta5).
+ * Shows Suds' profile picture -- the brown bull terrier looking
+ * nose-up at the user -- in a glass disc in the panel corner.
+ *
+ * Animation is deliberately cheap and single-chain: ONE
+ * ObjectAnimator bobbing translationY, started/stopped with
+ * visibility, never re-posted. Mic level only nudges scale.
+ * No handler loops, nothing that can stack.
  */
 public class SudsView extends View {
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG
+            | Paint.FILTER_BITMAP_FLAG);
+    private final Bitmap photo;
+    private final ObjectAnimator bob;
     private float level = 0f;
     private boolean inCall = false;
     private boolean muted = false;
@@ -24,17 +37,48 @@ public class SudsView extends View {
     public SudsView(Context ctx) {
         super(ctx);
         setContentDescription("Suds");
+        byte[] raw = Base64.decode(SudsPhoto.BASE64, Base64.DEFAULT);
+        photo = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+        float amp = 5f * getResources().getDisplayMetrics().density;
+        bob = ObjectAnimator.ofFloat(this, "translationY", 0f, -amp);
+        bob.setDuration(1600);
+        bob.setRepeatMode(ValueAnimator.REVERSE);
+        bob.setRepeatCount(ValueAnimator.INFINITE);
+        bob.setInterpolator(new AccelerateDecelerateInterpolator());
     }
 
     public void setLevel(float l) {
-        level = level * 0.65f + Math.min(1f, Math.max(0f, l)) * 0.35f;
-        invalidate();
+        float next = level * 0.65f
+                + Math.min(1f, Math.max(0f, l)) * 0.35f;
+        if (Math.abs(next - level) < 0.01f) return;
+        level = next;
+        float s = 1f + level * 0.06f;
+        setScaleX(s);
+        setScaleY(s);
     }
 
     public void setCallState(boolean call, boolean mute) {
+        if (call == inCall && mute == muted) return;
         inCall = call;
         muted = mute;
         invalidate();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changed, int visibility) {
+        super.onVisibilityChanged(changed, visibility);
+        if (visibility == VISIBLE) {
+            if (!bob.isStarted()) bob.start();
+        } else {
+            bob.cancel();
+            setTranslationY(0f);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        bob.cancel();
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -42,103 +86,31 @@ public class SudsView extends View {
         super.onDraw(c);
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        float t = SystemClock.uptimeMillis() / 1000f;
-        float bob = (float) Math.sin(t * 2.2f) * h * 0.015f
-                - level * h * 0.05f;
-        float tilt = (float) Math.sin(t * 0.9f) * 3f + level * 6f;
-        float cx = w * 0.5f, cy = h * 0.56f + bob;
+        float cx = w * 0.5f, cy = h * 0.5f;
         float s = Math.min(w, h);
+        float r = s * 0.46f;
 
         // soft glass disc behind him
         p.setStyle(Paint.Style.FILL);
         p.setColor(Color.argb(90, 0x16, 0x2E, 0x57));
-        c.drawCircle(cx, h * 0.52f, s * 0.46f, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1.5f, s * 0.015f));
-        p.setColor(Color.argb(120, 0xB9, 0xD6, 0xFF));
-        c.drawCircle(cx, h * 0.52f, s * 0.46f, p);
-        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy, r, p);
 
-        int save = c.save();
-        c.rotate(tilt, cx, cy);
-
-        int brown = Color.rgb(0x8A, 0x5A, 0x33);
-        int darkBrown = Color.rgb(0x5E, 0x3B, 0x1F);
-        int cream = Color.rgb(0xF3, 0xE6, 0xD3);
-
-        // ears (pointy, perk with level)
-        float perk = level * s * 0.05f;
-        p.setColor(darkBrown);
-        Path earL = new Path();
-        earL.moveTo(cx - s * 0.26f, cy - s * 0.18f);
-        earL.lineTo(cx - s * 0.30f, cy - s * 0.46f - perk);
-        earL.lineTo(cx - s * 0.08f, cy - s * 0.30f);
-        earL.close();
-        c.drawPath(earL, p);
-        Path earR = new Path();
-        earR.moveTo(cx + s * 0.26f, cy - s * 0.18f);
-        earR.lineTo(cx + s * 0.30f, cy - s * 0.46f - perk);
-        earR.lineTo(cx + s * 0.08f, cy - s * 0.30f);
-        earR.close();
-        c.drawPath(earR, p);
-        // inner ears
-        p.setColor(Color.rgb(0xD9, 0x9A, 0x8A));
-        c.drawCircle(cx - s * 0.20f, cy - s * 0.30f - perk * 0.5f, s * 0.045f, p);
-        c.drawCircle(cx + s * 0.20f, cy - s * 0.30f - perk * 0.5f, s * 0.045f, p);
-
-        // egg-shaped bull terrier head
-        p.setColor(brown);
-        RectF head = new RectF(cx - s * 0.30f, cy - s * 0.34f,
-                cx + s * 0.30f, cy + s * 0.34f);
-        c.drawOval(head, p);
-        // cream muzzle blaze
-        p.setColor(cream);
-        RectF muzzle = new RectF(cx - s * 0.17f, cy - s * 0.02f,
-                cx + s * 0.17f, cy + s * 0.34f);
-        c.drawOval(muzzle, p);
-        RectF blaze = new RectF(cx - s * 0.07f, cy - s * 0.34f,
-                cx + s * 0.07f, cy + s * 0.10f);
-        c.drawOval(blaze, p);
-
-        // eyes (blink every ~3.4s)
-        boolean blink = (t % 3.4f) > 3.25f;
-        p.setColor(Color.rgb(0x1A, 0x12, 0x0A));
-        float eyeY = cy - s * 0.10f;
-        if (blink) {
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(Math.max(2f, s * 0.02f));
-            c.drawLine(cx - s * 0.19f, eyeY, cx - s * 0.11f, eyeY, p);
-            c.drawLine(cx + s * 0.11f, eyeY, cx + s * 0.19f, eyeY, p);
-            p.setStyle(Paint.Style.FILL);
-        } else {
-            c.drawCircle(cx - s * 0.15f, eyeY, s * 0.035f, p);
-            c.drawCircle(cx + s * 0.15f, eyeY, s * 0.035f, p);
-            p.setColor(Color.WHITE);
-            c.drawCircle(cx - s * 0.14f, eyeY - s * 0.012f, s * 0.012f, p);
-            c.drawCircle(cx + s * 0.16f, eyeY - s * 0.012f, s * 0.012f, p);
+        if (photo != null) {
+            Path clip = new Path();
+            clip.addCircle(cx, cy, r * 0.94f, Path.Direction.CW);
+            int save = c.save();
+            c.clipPath(clip);
+            RectF dst = new RectF(cx - r * 0.94f, cy - r * 0.94f,
+                    cx + r * 0.94f, cy + r * 0.94f);
+            c.drawBitmap(photo, null, dst, p);
+            c.restoreToCount(save);
         }
 
-        // nose + mouth (opens a little with level)
-        p.setColor(Color.rgb(0x24, 0x18, 0x12));
-        RectF nose = new RectF(cx - s * 0.075f, cy + s * 0.13f,
-                cx + s * 0.075f, cy + s * 0.23f);
-        c.drawOval(nose, p);
-        float open = level * s * 0.06f;
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(2f, s * 0.018f));
-        p.setColor(darkBrown);
-        RectF mouth = new RectF(cx - s * 0.10f, cy + s * 0.20f,
-                cx + s * 0.10f, cy + s * 0.30f + open);
-        c.drawArc(mouth, 20, 140, false, p);
+        p.setStrokeWidth(Math.max(1.5f, s * 0.015f));
+        p.setColor(Color.argb(140, 0xB9, 0xD6, 0xFF));
+        c.drawCircle(cx, cy, r, p);
         p.setStyle(Paint.Style.FILL);
-
-        // collar tag
-        p.setColor(Color.rgb(0x1E, 0x3A, 0x8A));
-        RectF collar = new RectF(cx - s * 0.20f, cy + s * 0.30f,
-                cx + s * 0.20f, cy + s * 0.40f);
-        c.drawArc(collar, 0, 180, false, p);
-
-        c.restoreToCount(save);
 
         if (inCall && muted) {
             p.setColor(Color.rgb(0xE5, 0x48, 0x4D));
@@ -146,11 +118,12 @@ public class SudsView extends View {
             p.setColor(Color.WHITE);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(2f, s * 0.02f));
-            float r = s * 0.035f;
-            c.drawLine(w * 0.84f - r, h * 0.16f - r, w * 0.84f + r, h * 0.16f + r, p);
-            c.drawLine(w * 0.84f + r, h * 0.16f - r, w * 0.84f - r, h * 0.16f + r, p);
+            float d = s * 0.035f;
+            c.drawLine(w * 0.84f - d, h * 0.16f - d,
+                    w * 0.84f + d, h * 0.16f + d, p);
+            c.drawLine(w * 0.84f + d, h * 0.16f - d,
+                    w * 0.84f - d, h * 0.16f + d, p);
             p.setStyle(Paint.Style.FILL);
         }
-        postInvalidateOnAnimation();
     }
 }

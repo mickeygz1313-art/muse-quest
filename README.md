@@ -59,6 +59,32 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
 - **Mute** button right of the Call/Hang up button in both views (~1/8 width, red when muted): mutes
   your mic during a call without hanging up (red **Unmute** +
   "Muted" presence state while muted; resets on hangup).
+- **1.2 Beta 6** (prerelease): Restored a couple of things
+  removed in Beta 4 now that the in-call freeze is fixed,
+  including panel size presets and a hidden extra for anyone
+  who names their Muse just right; the wake-phrase
+  sensitivity slider stays removed. versionCode: 58
+- **1.2 Beta 5** (prerelease): In-call freeze follow-up. The
+  Beta 4 timer fix was in the published APK but the panel still
+  froze ~17 s into calls, so Beta 5 cuts the remaining in-call
+  main-thread load: the 2 s call-state poll JS no longer forces
+  page layout on every button/node (label match first, ended-text
+  scan only when no in-call signal), poll chains are
+  generation-guarded so a stale in-flight callback can't stack a
+  second chain, the call timer touches only the visible pill,
+  identical status refreshes are no-ops, and the avatar redraw
+  is capped at ~12 fps instead of every vsync. versionCode: 57
+- **1.2 Beta 4** (prerelease): Removed the wake-phrase
+  sensitivity slider, panel size presets, and a hidden extra
+  (crash/unresponsiveness suspects; the slider
+  also didn't change anything in testing). Wake recognition is
+  back to exact pre-1.2 behavior. Wake-phrase-opens setting and
+  call timer + mute indicator stay. Added quiet scheduled
+  Fixed the call timer handler doubling its runnables every
+  second (panel froze ~16 s into a call); call-state poll is
+  now every 2 s. Added quiet scheduled
+  update checks at midnight and noon local time (while the app
+  process is alive, with catch-up on resume). versionCode: 56
 - **1.2 Beta 3** (prerelease): Same as 1.2 Beta 2, with a
   higher versionCode so the beta channel offers it again
   (1.1.2 stable had a higher code than Beta 2 and hid it).

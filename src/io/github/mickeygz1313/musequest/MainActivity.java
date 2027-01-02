@@ -42,7 +42,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -229,10 +228,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private String pendingText = "";
     private boolean fairyMode = true;
     private TextView clockBatteryCompact, clockBatteryPanel;
-    // 1.2 Beta1: call timer + mute indicator in header pills,
-    // Suds mode corner pup (hidden easter egg, name == "Suds").
+    // 1.2 Beta1: call timer + mute indicator in header pills.
     private TextView callTimerPanel, callTimerCompact;
-    private Runnable callTimerTick;
     private SudsView sudsView;
     // Beta11: compact stage big clock/battery + page-load call gate.
     private TextView compactBigClock, compactBigBattery;
@@ -328,7 +325,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 3");
+        title.setText("Muse Quest 1.2 Beta 6");
         title.setTextColor(FG);
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -337,7 +334,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 3");
+        beta.setText("Muse Quest 1.2 Beta 6");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -463,11 +460,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         fairyLayer = buildFairyLayer();
         root.addView(fairyLayer, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // 1.2 Beta1 Suds mode: corner pup, hidden unless enabled
-        // (and the toggle itself only shows when name is "Suds").
+        // 1.2 Beta6: Suds mode corner pup, restored (hidden unless
+        // enabled, and the toggle only shows when name is "Suds").
         sudsView = new SudsView(this);
         sudsView.setVisibility(View.GONE);
-        FrameLayout.LayoutParams sudsLp = new FrameLayout.LayoutParams(dp(92), dp(92));
+        FrameLayout.LayoutParams sudsLp =
+                new FrameLayout.LayoutParams(dp(92), dp(92));
         sudsLp.gravity = Gravity.BOTTOM | Gravity.END;
         sudsLp.setMargins(0, 0, dp(10), dp(10));
         root.addView(sudsView, sudsLp);
@@ -519,12 +517,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         applyFairyMode();
         applyResponsiveLayout();
         refreshClockBattery();
-        ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                refreshClockBattery();
-                ui.postDelayed(this, 30000);
-            }
-        }, 30000);
+        ui.removeCallbacks(clockBatteryTick);
+        ui.postDelayed(clockBatteryTick, 30000);
 
         boolean restored = saved != null && web.restoreState(saved) != null;
         if (!restored) web.loadUrl(HOME);
@@ -559,10 +553,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         // update speaks up (dialog); up-to-date, private-repo 404 and
         // network failures are silent. Nothing auto-downloads.
         ui.postDelayed(() -> {
+            launchUpdateCheckDone = true;
             if (!isFinishing()
                     && prefs.getBoolean("onboardingDone", false))
                 checkForUpdates(true);
         }, 4000);
+        // 1.2 Beta4: also quiet-check at midnight and noon local
+        // time while this process is alive (see scheduleUpdateCheck).
+        scheduleUpdateCheck();
         // Beta17: polished onboarding, fresh installs only.
         // Upgraders (name already set) are marked done silently.
         maybeShowOnboarding();
@@ -1032,7 +1030,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 3");
+        title.setText("Muse Quest 1.2 Beta 6");
         title.setTextColor(FG);
         title.setTextSize(26);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1041,7 +1039,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 3");
+        beta.setText("Muse Quest 1.2 Beta 6");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -2069,7 +2067,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             : Color.argb(90, 0x80, 0x8C, 0x9A)));
             card.setElevation(dp(6));
             TextView t = new TextView(this);
-            t.setText("Muse Quest 1.2 Beta 3");
+            t.setText("Muse Quest 1.2 Beta 6");
             t.setTextSize(15);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -2470,42 +2468,6 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         showGlassSheet("Wake phrase opens", null, body,
                 null, null, "Back", () -> showSettingsMenu(), true);
     }
-    private void glassSensitivityRow(LinearLayout body) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setBackground(rounded(SURFACE, 28, STROKE));
-        row.setPadding(dp(18), dp(10), dp(18), dp(12));
-        final TextView label = glassText("", 17, FG, true);
-        label.setPadding(0, 0, 0, 0);
-        row.addView(label);
-        TextView desc = glassText("Lower = fewer false triggers "
-                + "when other people are talking", 13, MUTED, false);
-        desc.setPadding(0, dp(2), dp(8), 0);
-        row.addView(desc);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(100);
-        int cur = prefs.getInt("wakeSensitivity", 50);
-        bar.setProgress(cur);
-        label.setText("Wake sensitivity  \u00b7  " + cur);
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int v, boolean user) {
-                label.setText("Wake sensitivity  \u00b7  " + v);
-                if (user) prefs.edit().putInt("wakeSensitivity", v).apply();
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {
-                showBubble("Wake sensitivity " + sb.getProgress()
-                        + (sb.getProgress() == 50 ? " (default)" : ""), 3000);
-            }
-        });
-        row.addView(bar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, dp(4), 0, dp(4));
-        body.addView(row, lp);
-    }
     private String panelSizePreset() {
         return prefs.getString("panelSizePreset", "Medium");
     }
@@ -2526,10 +2488,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         showGlassSheet("Panel size", null, body,
                 null, null, "Back", () -> showSettingsMenu(), true);
     }
-    /** 1.2 Beta1: ask Horizon for the preset panel size, then hand
-     *  geometry back to Horizon (MATCH_PARENT) so dragging the panel
-     *  still works -- Beta14 showed a permanently pinned window
-     *  clips when the user resizes. Horizon may ignore/clamp. */
+    /** 1.2 Beta1, restored Beta6: ask Horizon for the preset panel
+     *  size, then hand geometry back to Horizon (MATCH_PARENT) so
+     *  dragging the panel still works. Horizon may ignore/clamp. */
     private void applyPanelSizePreset(String name) {
         int w = "Small".equals(name) ? 640 : "Large".equals(name) ? 1024 : 800;
         int h = "Small".equals(name) ? 500 : "Large".equals(name) ? 720 : 620;
@@ -2548,11 +2509,25 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (sudsView == null) return;
         boolean on = prefs.getBoolean("sudsMode", false)
                 && "suds".equalsIgnoreCase(museName().trim());
-        sudsView.setVisibility(on ? View.VISIBLE : View.GONE);
-        if (on) sudsView.invalidate();
+        if (sudsView.getVisibility() != (on ? View.VISIBLE : View.GONE))
+            sudsView.setVisibility(on ? View.VISIBLE : View.GONE);
     }
     /** 1.2 Beta1: mm:ss (h:mm:ss past an hour) + mute dot in the
-     *  header status pills while a call is live. */
+     *  header status pills while a call is live.
+     *  Beta4 fix: the Beta1 tick re-armed itself AND refreshCallTimer
+     *  created a fresh chain each tick, doubling the posted
+     *  runnables every second -- the panel froze ~16 s into a call.
+     *  Now exactly one chain: a single Runnable, armed once,
+     *  removed when the timer hides. Text only updates on change. */
+    private String lastCallTimerText = null;
+    private boolean lastTimerMuted = false;
+    private final Runnable callTimerTickRunnable = new Runnable() {
+        @Override public void run() {
+            callTimerArmed = false;
+            refreshCallTimer();
+        }
+    };
+    private boolean callTimerArmed = false;
     private void refreshCallTimer() {
         boolean show = (callActive || callStarting) && callStartedAt > 0;
         String text = "";
@@ -2566,24 +2541,36 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             sec / 60, sec % 60))
                     + (micMuted ? "  \u25cf muted" : "");
         }
-        for (TextView tv : new TextView[]{callTimerPanel, callTimerCompact}) {
-            if (tv == null) continue;
-            tv.setText(text);
-            tv.setTextColor(micMuted ? RED : FG);
-            tv.setVisibility(show ? View.VISIBLE : View.GONE);
+        // Beta5: setText on a wrap-content pill re-measures the
+        // whole header tree. Only touch a timer view when its own
+        // text differs (also re-syncs the hidden layer on a
+        // compact/expanded switch), and only recolor on a mute
+        // change. One visible setText per second, nothing else.
+        if (!text.equals(lastCallTimerText)
+                || micMuted != lastTimerMuted) {
+            lastCallTimerText = text;
+            lastTimerMuted = micMuted;
+            TextView visTimer = fairyMode ? callTimerCompact
+                    : callTimerPanel;
+            if (visTimer != null
+                    && !text.contentEquals(visTimer.getText())) {
+                visTimer.setText(text);
+                visTimer.setTextColor(micMuted ? RED : FG);
+            }
         }
-        if (show && callTimerTick == null) {
-            callTimerTick = new Runnable() {
-                @Override public void run() {
-                    callTimerTick = null;
-                    refreshCallTimer();
-                    if (callActive || callStarting)
-                        ui.postDelayed(this, 1000);
-                    // re-arm handle for the next tick chain
-                    if (callActive || callStarting) callTimerTick = this;
-                }
-            };
-            ui.postDelayed(callTimerTick, 1000);
+        int vis = show ? View.VISIBLE : View.GONE;
+        if (callTimerPanel != null
+                && callTimerPanel.getVisibility() != vis)
+            callTimerPanel.setVisibility(vis);
+        if (callTimerCompact != null
+                && callTimerCompact.getVisibility() != vis)
+            callTimerCompact.setVisibility(vis);
+        if (show && !callTimerArmed) {
+            callTimerArmed = true;
+            ui.postDelayed(callTimerTickRunnable, 1000);
+        } else if (!show && callTimerArmed) {
+            callTimerArmed = false;
+            ui.removeCallbacks(callTimerTickRunnable);
         }
     }
 
@@ -2664,8 +2651,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         glassRow(body, "Wake phrase opens",
                 wakeOpensCall() ? "Straight into call" : "Panel only",
                 () -> showWakeOpensDialog());
-        glassSensitivityRow(body);
-        // 1.2 Beta1 easter egg: only visible when named Suds.
+        // 1.2 Beta6 easter egg: only visible when named Suds.
         if ("suds".equalsIgnoreCase(museName().trim())) {
             glassToggle(body, "Suds mode",
                     "A little bull terrier in the corner",
@@ -2706,7 +2692,6 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     refreshClockBattery();
                     showSettingsMenu();
                 });
-
         glassRow(body, "Panel size", panelSizePreset(),
                 () -> showPanelSizeDialog());
 
@@ -3337,6 +3322,13 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (micStatus != null && detail != null) micStatus.setText(detail);
     }
 
+    private final Runnable clockBatteryTick = new Runnable() {
+        @Override public void run() {
+            refreshClockBattery();
+            ui.postDelayed(this, 30000);
+        }
+    };
+    private String lastMicStatusKey = null;
     private void updateMicStatus() {
         String label;
         String detail;
@@ -3395,13 +3387,25 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             dot = MUTED;
             fairyState = AvatarView.STATE_IDLE;
         }
-        setStatus(label, dot, detail);
+        // Beta5: identical status refreshes are no-ops. Rebuilding
+        // button backgrounds (refreshVoiceButtons) on every call
+        // is pure allocation/layout churn on the main thread.
+        String key = label + '|' + detail + '|' + dot + '|'
+                + fairyState + '|' + callActive + '|' + callStarting
+                + '|' + micMuted + '|' + dictating + '|'
+                + pendingCallAfterLoad + '|' + pageReady + '|'
+                + voice.getMode() + '|' + museName() + '|'
+                + prefs.getInt("voiceMode", VoiceEngine.MODE_OFF);
+        if (!key.equals(lastMicStatusKey)) {
+            lastMicStatusKey = key;
+            setStatus(label, dot, detail);
+            if (fairy != null) fairy.setState(fairyState);
+            refreshVoiceButtons();
+        }
         refreshCallTimer();
         refreshSudsMode();
         if (sudsView != null && sudsView.getVisibility() == View.VISIBLE)
             sudsView.setCallState(callActive, micMuted);
-        if (fairy != null) fairy.setState(fairyState);
-        refreshVoiceButtons();
     }
 
     @Override public void onModelProgress(String msg, int percent) {
@@ -3656,10 +3660,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         updateMicStatus();
         showBubble("Starting the voice call…", 8000);
         final long deadline = System.currentTimeMillis() + 25000;
+        final int gen = hangupGeneration; // Beta5: stale-chain guard
         if (callPoll != null) ui.removeCallbacks(callPoll);
         callPoll = new Runnable() {
             @Override public void run() {
                 web.evaluateJavascript(callButtonJs(true), value -> {
+                    if (gen != hangupGeneration) return;
                     String v = value == null ? "" : value;
                     if (v.contains("clicked") || v.contains("already")) {
                         // La web pedirá el micro: onPermissionRequest marca
@@ -3705,6 +3711,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     private int callDiscChecks = 0;
     private long callStartedAt = 0;
     private boolean callStatePolling = false;
+    private int callPollGeneration = 0;
 
     private static final String CALL_HOOK_JS =
         "(function(){try{var "
@@ -3723,6 +3730,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"pc;};Wrapped.prototype=Orig.prototype;try{Object.setPrototypeOf(Wrapped,Orig);}catch(e){}window.RTCPeerConnection=Wrapped;window.__mqRtcWrapped=true;}return"
         +" 'hooked';}catch(e){return 'err';}})()";
 
+    // Beta5: light poll JS. The old version ran getComputedStyle +
+    // getBoundingClientRect on EVERY button and scanned the last
+    // 400 div/span/p nodes every 2 s, forcing synchronous page
+    // layout each poll during a live WebRTC call. Now: match labels
+    // first (no layout), visibility-check only matches, and scan
+    // for "call ended" text only when no in-call signal exists.
     private static final String CALL_STATE_JS =
         "(function(){try{var vis=function(e){var "
         +"r=e.getBoundingClientRect();if(r.width<8||r.height<8)return false;var "
@@ -3730,29 +3743,33 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         +"cs.display!=='none'&&cs.visibility!=='hidden'&&Number(cs.opacity)>=0.05;};var "
         +"end=false,mute=false,start=false;var "
         +"els=document.querySelectorAll('button,[role=\"button\"]');for(var "
-        +"i=0;i<els.length;i++){var e=els[i];if(!vis(e))continue;var "
+        +"i=0;i<els.length;i++){var e=els[i];var "
         +"l=((e.getAttribute('aria-label')||'')+' '+(e.title||'')+' "
         +"'+(e.getAttribute('data-testid')||'')+' "
-        +"'+(e.innerText||'')).toLowerCase().replace(/\\s+/g,' ');if(/end call|hang "
-        +"?up|hangup|disconnect|colgar|finalizar llamada/.test(l))end=true;else "
-        +"if(/\\b(un)?mute\\b|silenciar/.test(l))mute=true;else if(/voice call|start call|llamada de"
-        +" voz|iniciar llamada/.test(l))start=true;}var composer=false;var "
+        +"'+(e.innerText||'')).toLowerCase().replace(/\\s+/g,' ');var "
+        +"kind=/end call|hang ?up|hangup|disconnect|colgar|finalizar llamada/.test(l)?1"
+        +":/\\b(un)?mute\\b|silenciar/.test(l)?2"
+        +":/voice call|start call|llamada de voz|iniciar llamada/.test(l)?3:0;"
+        +"if(!kind||!vis(e))continue;"
+        +"if(kind===1)end=true;else if(kind===2)mute=true;else start=true;"
+        +"if(end&&mute&&start)break;}var composer=false;var "
         +"tas=document.querySelectorAll('textarea,[contenteditable=\"true\"]');for(var "
         +"j=0;j<tas.length;j++){var "
         +"tr=tas[j].getBoundingClientRect();if(tr.width>80&&tr.height>10&&vis(tas[j])){composer=true;break;}}var"
         +" callUi=false;var uis=document.querySelectorAll('[class*=\"voice-call\" "
         +"i],[class*=\"call-overlay\" i],[class*=\"call-controls\" i],[class*=\"in-call\" "
         +"i],[data-testid*=\"voice-call\" i],[data-testid*=\"call-controls\" i]');for(var "
-        +"k=0;k<uis.length;k++){if(vis(uis[k])){callUi=true;break;}}var endedText=false;var "
-        +"tx=document.querySelectorAll('div,span,p');var tstart=Math.max(0,tx.length-400);for(var "
-        +"m=tstart;m<tx.length;m++){var te=tx[m];if(te.childElementCount>0)continue;var "
-        +"tt=(te.innerText||'').trim();if(tt.length>0&&tt.length<80&&/call (has )?ended|voice call"
-        +" ended|call disconnected|you hung up|call "
-        +"finished/i.test(tt)&&vis(te)){endedText=true;break;}}var "
+        +"k=0;k<uis.length;k++){if(vis(uis[k])){callUi=true;break;}}var "
         +"h=window.__mqCallHook||{streams:[],pcs:[],endedAt:0};var "
         +"hookLive=h.streams.some(function(st){return st.getTracks().some(function(x){return "
         +"x.readyState==='live';});})||h.pcs.some(function(pc){return "
         +"pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking';});var "
+        +"endedText=false;if(!end&&!mute&&!callUi&&!hookLive){var "
+        +"tx=document.querySelectorAll('div,span,p');var tstart=Math.max(0,tx.length-400);for(var "
+        +"m=tstart;m<tx.length;m++){var te=tx[m];if(te.childElementCount>0)continue;var "
+        +"tt=(te.innerText||'').trim();if(tt.length>0&&tt.length<80&&/call (has )?ended|voice call"
+        +" ended|call disconnected|you hung up|call "
+        +"finished/i.test(tt)&&vis(te)){endedText=true;break;}}}var "
         +"pcDisc=h.pcs.length>0&&!h.pcs.some(function(pc){return pc.connectionState==='connected'||pc.connectionState==='connecting'||pc.iceConnectionState==='connected'||pc.iceConnectionState==='checking'||pc.iceConnectionState==='completed';})&&h.pcs.some(function(pc){return pc.connectionState==='disconnected'||pc.iceConnectionState==='disconnected';});var "
         +"aLive=0,aOff=0;h.streams.forEach(function(st){st.getAudioTracks().forEach(function(t){if(t.readyState==='live'){aLive++;if(!t.enabled)aOff++;}});});return "
         +"JSON.stringify({end:end,mute:mute,start:start,composer:composer,callUi:callUi,endedText:endedText,hookEnded:!!h.endedAt&&!hookLive,hookLive:hookLive,pcDisc:pcDisc,discMs:h.disconnectedAt?Date.now()-h.disconnectedAt:0,trackMuted:aLive>0&&aOff===aLive,audioLive:aLive});}catch(e){return"
@@ -3796,6 +3813,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
      */
     private void startCallStatePoll() {
         if (callStatePolling && callActive) return; // keep original start
+        final int gen = ++callPollGeneration; // Beta5: kill stale chains
         if (callStatePoll != null) ui.removeCallbacks(callStatePoll);
         callStatePolling = true;
         callMissingChecks = 0;
@@ -3807,15 +3825,17 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         installCallHooks();
         callStatePoll = new Runnable() {
             @Override public void run() {
+                if (gen != callPollGeneration) return;
                 if (!callActive) { callStatePolling = false; return; }
                 web.evaluateJavascript(CALL_STATE_JS, value -> {
+                    if (gen != callPollGeneration) return;
                     if (!callActive) { callStatePolling = false; return; }
                     try {
                         String json = new JSONObject("{\"v\":" + value + "}")
                                 .getString("v");
                         JSONObject st = new JSONObject(json);
                         if (st.optBoolean("err")) {
-                            ui.postDelayed(this, 1000);
+                            ui.postDelayed(this, 2000);
                             return;
                         }
                         // Sync Mute button with real track state
@@ -3873,12 +3893,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             return;
                         }
                     } catch (Throwable ignored) {}
-                    if (callActive) ui.postDelayed(this, 1000);
+                    if (callActive) ui.postDelayed(this, 2000);
                     else callStatePolling = false;
                 });
             }
         };
-        ui.postDelayed(callStatePoll, 1000);
+        ui.postDelayed(callStatePoll, 2000);
     }
 
     /** The web call ended without the user tapping Hang up (e.g. their Muse
@@ -3891,6 +3911,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         callStarting = false;
         thinking = false;
         callStatePolling = false;
+        callPollGeneration++;
         if (callStatePoll != null) ui.removeCallbacks(callStatePoll);
         if (callPoll != null) ui.removeCallbacks(callPoll);
         restoreWebAvatar();
@@ -3917,6 +3938,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         thinking = false;
         callStatePolling = false;
         hangupGeneration++; // cancel any hang-up watchdog
+        callPollGeneration++;
         if (callPoll != null) ui.removeCallbacks(callPoll);
         if (callStatePoll != null) ui.removeCallbacks(callStatePoll);
         if (hangupWatchdog != null) ui.removeCallbacks(hangupWatchdog);
@@ -3936,6 +3958,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (callPoll != null) ui.removeCallbacks(callPoll);
         if (callStatePoll != null) ui.removeCallbacks(callStatePoll);
         callStatePolling = false;
+        callPollGeneration++;
         callStarting = false;
         thinking = false;
         boolean was = callActive;
@@ -4030,6 +4053,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     callStarting = false;
                     thinking = false;
                     callStatePolling = false;
+                    callPollGeneration++;
                     if (callStatePoll != null)
                         ui.removeCallbacks(callStatePoll);
                     restoreWebAvatar();
@@ -5496,6 +5520,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (tag.equals("1.2-beta1")) return 52;
         if (tag.equals("1.2-beta2")) return 53;
         if (tag.equals("1.2-beta3")) return 55;
+        if (tag.equals("1.2-beta4")) return 56;
+        if (tag.equals("1.2-beta6")) return 58;
+        if (tag.equals("1.2-beta5")) return 57;
         java.util.regex.Matcher b = java.util.regex.Pattern
                 .compile("1\\.1-beta(\\d+)").matcher(tag);
         if (b.matches()) return 32 + Long.parseLong(b.group(1));
@@ -5574,6 +5601,64 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 });
     }
 
+    // 1.2 Beta4 scheduled update checks: midnight + noon local.
+    // A plain Handler on the main looper -- no alarm permission, no
+    // wakeups of a dead process. If the process/panel was gone at
+    // the boundary, onResume catches up (last check older than the
+    // most recent boundary). Quiet: only an available update
+    // surfaces, same sheet as the launch check.
+    private boolean launchUpdateCheckDone = false;
+    private final Runnable scheduledUpdateCheck = () -> {
+        if (isFinishing()) return;
+        if (callActive || callStarting) {
+            // Don't drop an update sheet over a live call; retry
+            // shortly, still inside this boundary's window.
+            ui.postDelayed(this.scheduledUpdateCheck, 5 * 60 * 1000L);
+            return;
+        }
+        if (prefs.getBoolean("onboardingDone", false))
+            checkForUpdates(true);
+        scheduleUpdateCheck();
+    };
+    private void scheduleUpdateCheck() {
+        ui.removeCallbacks(scheduledUpdateCheck);
+        ui.removeCallbacks(clockBatteryTick);
+        ui.removeCallbacks(callTimerTickRunnable);
+        long delay = nextUpdateBoundaryMs() - System.currentTimeMillis();
+        ui.postDelayed(scheduledUpdateCheck, Math.max(1000L, delay));
+    }
+    /** Next local 00:00 or 12:00 strictly after now. */
+    private long nextUpdateBoundaryMs() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.set(java.util.Calendar.MINUTE, 0);
+        c.set(java.util.Calendar.SECOND, 0);
+        c.set(java.util.Calendar.MILLISECOND, 0);
+        int h = c.get(java.util.Calendar.HOUR_OF_DAY);
+        if (h < 12) c.set(java.util.Calendar.HOUR_OF_DAY, 12);
+        else {
+            c.set(java.util.Calendar.HOUR_OF_DAY, 0);
+            c.add(java.util.Calendar.DAY_OF_YEAR, 1);
+        }
+        return c.getTimeInMillis();
+    }
+    /** Most recent local 00:00/12:00 at or before now. */
+    private long lastUpdateBoundaryMs() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.set(java.util.Calendar.MINUTE, 0);
+        c.set(java.util.Calendar.SECOND, 0);
+        c.set(java.util.Calendar.MILLISECOND, 0);
+        c.set(java.util.Calendar.HOUR_OF_DAY,
+                c.get(java.util.Calendar.HOUR_OF_DAY) < 12 ? 0 : 12);
+        return c.getTimeInMillis();
+    }
+    private void maybeCatchUpUpdateCheck() {
+        if (!launchUpdateCheckDone || isFinishing()
+                || callActive || callStarting
+                || !prefs.getBoolean("onboardingDone", false)) return;
+        long last = prefs.getLong("lastUpdateCheckAt", 0L);
+        if (last < lastUpdateBoundaryMs()) checkForUpdates(true);
+    }
+
     private void checkForUpdates() { checkForUpdates(false); }
 
     /** Beta9 quiet=true: launch check. Only an available update
@@ -5584,6 +5669,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             if (!quiet) showUpdateSheet("Checking for updates", "Already checking GitHub Releases\u2026", null, null);
             return;
         }
+        prefs.edit().putLong("lastUpdateCheckAt",
+                System.currentTimeMillis()).apply();
         final boolean betaChannel = betaChannelEnabled();
         final String channel = betaChannel ? "Beta" : "Stable";
         updateBusy = true;
@@ -6168,10 +6255,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
         refreshVoiceButtons();
         updateMicStatus();
+        // 1.2 Beta4: missed midnight/noon while away -> catch up;
+        // re-arm in case the clock/timezone moved.
+        maybeCatchUpUpdateCheck();
+        scheduleUpdateCheck();
     }
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(scheduledUpdateCheck);
         cleanupSignInBanner();
         if (clipRecorder != null) clipRecorder.discard();
         releaseProjection();

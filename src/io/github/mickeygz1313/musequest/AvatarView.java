@@ -139,7 +139,7 @@ public class AvatarView extends View {
             paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             paint.setTextSize(s * 0.13f);
             c.drawText("S", cx, cy + s * 0.045f, paint);
-            postInvalidateOnAnimation();
+            postInvalidateDelayed(83); // Beta5: ~12fps (sheet FPS), not every vsync
             return;
         }
 
@@ -174,7 +174,7 @@ public class AvatarView extends View {
 
 
 
-        postInvalidateOnAnimation();
+        postInvalidateDelayed(83); // Beta5: ~12fps (sheet FPS), not every vsync
     }
 
     private void drawTilted(Canvas c, RectF dst, float tiltDeg) {
