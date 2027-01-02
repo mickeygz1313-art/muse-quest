@@ -59,6 +59,15 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
 - **Mute** button right of the Call/Hang up button in both views (~1/8 width, red when muted): mutes
   your mic during a call without hanging up (red **Unmute** +
   "Muted" presence state while muted; resets on hangup).
+- **1.2 Beta 2** (prerelease): New hand-drawn app logo, plus
+  everything from 1.2 Beta 1. versionCode: 53
+- **1.2 Beta 1** (prerelease): **Wake phrase opens** setting
+  (Panel only, default, or Straight into call), wake-phrase
+  sensitivity slider, call timer + mute indicator in the header
+  pill, and panel size presets (Small/Medium/Large).
+  versionCode: 52
+- **1.1.2 (stable)**: New hand-drawn app logo; otherwise the
+  same as 1.1.1. versionCode: 54
 - **1.0.1 (stable)**: Fixes in-app updates (visible update sheets
   and the installer fix), plus everything from the 1.1 betas: new
   logo, whole-view Screenshot (including during a call),
@@ -163,8 +172,8 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
   **Quick prompts** toggle (Settings) is off by default.
 - **Wake pronunciation** (Settings): how the name sounds for the
   wake phrase, separate from the display name; blank uses the name.
-- **Accent color** picker (Settings): blue, purple, green, orange,
-  or pink glass tint.
+- **Accent color** picker (Settings and onboarding): deep navy
+  default, plus Black, Red, Cyan, Gold, and other glass tints.
 - **Appearance: Light or Dark** (Settings). First-time setup asks
   after the name step, with preview cards; existing installs keep
   Dark until changed. Light is pale liquid glass with dark text,
@@ -273,7 +282,7 @@ Email [sudsy@muse.ai](mailto:sudsy@muse.ai) for any of these:
 - **Issues:** if something goes wrong with a beta or stable
   release, use the subject line **Muse Quest issues**. Include
   the app version (shown at the top of the app, e.g. Muse
-  Quest 1.0) and what happened.
+  Quest 1.1.2) and what happened.
 - **Feedback:** general feedback is welcome too — use the
   subject line **Muse Quest feedback**.
 - **Feature requests:** want a new feature? Use the subject

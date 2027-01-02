@@ -3,6 +3,8 @@ build/
 signing/
 *.apk
 *.apk.idsig
+*.idsig
+.DS_Store
 *.jks
 *.keystore
 keystore.pass

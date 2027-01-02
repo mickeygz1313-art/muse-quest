@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Compila Musse-Quest3.apk v2 sin Gradle: aapt2 + javac + d8 + zipalign + apksigner.
-# Dependencias de voz offline: Vosk Android 0.3.75 + JNA 5.13.0 (Maven Central,
-# Apache-2.0), solo arm64-v8a. El modelo de voz se descarga en el primer uso.
-# Descarga un toolchain mínimo (JDK 17 + platform 34 + build-tools 34) en ./toolchain
-# solo si no existe. La clave de firma vive en ./signing (fuera del ZIP de fuentes).
+# Builds Muse Quest without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
+# Offline voice deps: Vosk Android 0.3.75 + JNA 5.13.0 (Maven Central,
+# Apache-2.0), arm64-v8a only. The voice model zip is not committed.
+# Downloads a minimal toolchain (JDK 17 + platform 34 + build-tools 34)
+# into ./toolchain only if missing. Signing key lives in ./signing
+# (git-ignored; keep it — updates must use the same key).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 TC="$ROOT/toolchain"
-OUT="${OUT:-$ROOT/../your_files/Musse-Quest3.apk}"
+OUT="${OUT:-$ROOT/Muse-Quest.apk}"
 mkdir -p "$TC" "$ROOT/build" "$(dirname "$OUT")"
 
 if [ ! -x "$TC/jdk/bin/javac" ]; then
-  echo "Descargando JDK 17 (Temurin)…"
+  echo "Downloading JDK 17 (Temurin)…"
   curl -fsSL -o "$TC/jdk.tar.gz" \
     "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
   mkdir -p "$TC/jdk" && tar xzf "$TC/jdk.tar.gz" -C "$TC/jdk" --strip-components=1
@@ -20,14 +21,14 @@ export JAVA_HOME="$TC/jdk" PATH="$TC/jdk/bin:$PATH"
 
 SDK="$TC/android-sdk"
 if [ ! -f "$SDK/platforms/android-34/android.jar" ]; then
-  echo "Descargando platform android-34…"
+  echo "Downloading platform android-34…"
   curl -fsSL -o "$TC/plat.zip" \
     "https://dl.google.com/android/repository/platform-34-ext7_r03.zip"
   mkdir -p "$SDK/platforms" && unzip -qo "$TC/plat.zip" -d "$SDK/platforms"
 fi
 BT="$SDK/build-tools/34.0.0"
 if [ ! -x "$BT/aapt2" ]; then
-  echo "Descargando build-tools 34…"
+  echo "Downloading build-tools 34…"
   curl -fsSL -o "$TC/bt.zip" \
     "https://dl.google.com/android/repository/build-tools_r34-linux.zip"
   mkdir -p "$BT" "$ROOT/build/bt-tmp"
@@ -37,20 +38,20 @@ fi
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 
 
-# --- Dependencias Vosk/JNA (voz offline) ---
+# --- Vosk/JNA dependencies (offline voice) ---
 DEPS="$TC/deps"; mkdir -p "$DEPS"
 if [ ! -f "$DEPS/vosk/classes.jar" ]; then
-  echo "Descargando Vosk Android 0.3.75…"
+  echo "Downloading Vosk Android 0.3.75…"
   curl -fsSL -o "$DEPS/vosk.aar" "https://repo1.maven.org/maven2/com/alphacephei/vosk-android/0.3.75/vosk-android-0.3.75.aar"
   mkdir -p "$DEPS/vosk" && unzip -qo "$DEPS/vosk.aar" -d "$DEPS/vosk"
 fi
 if [ ! -f "$DEPS/jna/classes.jar" ]; then
-  echo "Descargando JNA 5.13.0…"
+  echo "Downloading JNA 5.13.0…"
   curl -fsSL -o "$DEPS/jna.aar" "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.13.0/jna-5.13.0.aar"
   mkdir -p "$DEPS/jna" && unzip -qo "$DEPS/jna.aar" -d "$DEPS/jna"
 fi
 
-# --- Clave de firma (se genera una sola vez; consérvala para actualizar) ---
+# --- Signing key (generated once; keep it for updates) ---
 mkdir -p "$ROOT/signing"
 if [ ! -f "$ROOT/signing/keystore.jks" ]; then
   head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 32 > "$ROOT/signing/keystore.pass"
@@ -62,10 +63,10 @@ if [ ! -f "$ROOT/signing/keystore.jks" ]; then
     -keypass:file "$ROOT/signing/keystore.pass" \
     -dname "CN=Musse Quest, O=Z, C=ES" >/dev/null
   chmod 600 "$ROOT/signing/keystore.jks"
-  echo "Keystore nuevo creado en signing/ (no lo compartas ni lo borres)."
+  echo "New keystore created in signing/ (do not share or delete it)."
 fi
 
-# --- Compilación ---
+# --- Build ---
 rm -rf "$ROOT/build/gen" "$ROOT/build/classes" "$ROOT/build/dex"
 mkdir -p "$ROOT/build/gen" "$ROOT/build/classes" "$ROOT/build/dex"
 "$BT/aapt2" compile --dir "$ROOT/res" -o "$ROOT/build/res.zip"
