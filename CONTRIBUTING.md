@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for your interest in Musse Quest. This is a small experimental
-project maintained by one person.
+project maintained by Z.
 
 - Open an issue before large changes so we can agree on direction.
 - Keep the UI minimal: transparency, little on-screen information, and no

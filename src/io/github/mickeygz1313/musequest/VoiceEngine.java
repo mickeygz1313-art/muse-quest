@@ -81,6 +81,26 @@ public class VoiceEngine {
     // "Hey, <typed name>" is not confidence-gated, so it cannot break it.
     private static final double MUSE_FALLBACK_MIN_CONF = 0.55;
 
+    // 1.2 Beta1 wake sensitivity (Settings slider, default 50).
+    // 50 = exactly the pre-1.2 behavior. Lower = stricter (fewer
+    // false triggers): higher confidence bar, and the typed name
+    // must arrive on the endpoint result instead of a partial.
+    // Higher = looser confidence bar for the "hey muse" fallback.
+    private int wakeSensitivity() {
+        try {
+            int v = ctx.getSharedPreferences("musse", Context.MODE_PRIVATE)
+                    .getInt("wakeSensitivity", 50);
+            return Math.max(0, Math.min(100, v));
+        } catch (Exception e) { return 50; }
+    }
+    private double fallbackMinConf() {
+        int sens = wakeSensitivity();
+        if (sens == 50) return MUSE_FALLBACK_MIN_CONF;
+        // 0 -> 0.85, 50 -> 0.55, 100 -> 0.30 (piecewise linear)
+        return sens < 50 ? 0.85 - (sens / 50.0) * 0.30
+                : 0.55 - ((sens - 50) / 50.0) * 0.25;
+    }
+
     private java.util.Set<String> wakePhrases() {
         String n = MuseName.spokenOrDefault(ctx);
         java.util.Set<String> s = new java.util.HashSet<>();
@@ -562,11 +582,19 @@ public class VoiceEngine {
         String n = MuseName.spokenOrDefault(ctx);
         if (!"muse".equals(n)) {
             if (t.equals("hey " + n) || t.equals("hi " + n)
-                    || t.equals("okay " + n) || t.equals("yo " + n)) return true;
+                    || t.equals("okay " + n) || t.equals("yo " + n)) {
+                // Strict end of the slider: wait for the finished
+                // utterance + confidence, like the fallback always did.
+                if (wakeSensitivity() < 35) {
+                    return endpoint
+                            && (avgConf < 0 || avgConf >= fallbackMinConf());
+                }
+                return true;
+            }
         }
         if (t.equals("hey muse") || t.equals("hi muse")) {
             if (!endpoint) return false;
-            return avgConf < 0 || avgConf >= MUSE_FALLBACK_MIN_CONF;
+            return avgConf < 0 || avgConf >= fallbackMinConf();
         }
         return false;
     }

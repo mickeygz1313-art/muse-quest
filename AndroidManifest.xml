@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.mickeygz1313.musequest"
-    android:versionCode="32"
-    android:versionName="1.0"
+    android:versionCode="53"
+    android:versionName="1.2 Beta 2"
     android:installLocation="auto">
 
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
@@ -32,8 +32,8 @@
 
     <application
         android:label="Muse Quest"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher_round"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
         android:allowBackup="false"
         android:supportsRtl="true"
@@ -53,11 +53,15 @@
             android:resizeableActivity="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboardHidden|uiMode|fontScale"
             android:windowSoftInputMode="adjustResize">
-            <!-- Beta14: Horizon system resize floor is 320x500dp; a
+            <!-- Beta11 (Mickey): landscape default taller/bigger
+                 (800x620; Beta10 720x500 was too short/small).
+                 Horizon may remember the last panel size on
+                 existing installs; resize once if needed.
+                 Beta14: Horizon system resize floor is 320x500dp; a
                  declared min below that has no effect (Meta panel
                  docs), so declare the real floor. Layout is built
                  to fit 320x500 in both views. -->
-            <layout android:defaultWidth="420dp" android:defaultHeight="640dp"
+            <layout android:defaultWidth="800dp" android:defaultHeight="620dp"
                 android:minWidth="320dp" android:minHeight="500dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

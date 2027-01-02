@@ -42,6 +42,12 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     public static final String ACTION_FOREGROUND = "io.github.mickeygz1313.musequest.WAKE_FOREGROUND";
     public static final String ACTION_BACKGROUND = "io.github.mickeygz1313.musequest.WAKE_BACKGROUND";
     public static final String ACTION_STOP = "io.github.mickeygz1313.musequest.WAKE_STOP";
+    // Beta5: background-listening toggle turned off. Stops this service
+    // cleanly WITHOUT touching the panel wake-word preference (unlike
+    // ACTION_STOP, the notification action, which turns Wake off).
+    public static final String ACTION_DISABLE = "io.github.mickeygz1313.musequest.WAKE_DISABLE";
+    /** Settings pref (Beta5, default ON): listen while panel minimized. */
+    public static final String PREF_BACKGROUND_LISTENING = "backgroundListening";
     public static final String EXTRA_WAKE = "io.github.mickeygz1313.musequest.EXTRA_WAKE";
     public static final String EXTRA_CAMERA = "io.github.mickeygz1313.musequest.EXTRA_CAMERA";
 
@@ -60,11 +66,18 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     private PowerManager.WakeLock wakeLock;
 
     private final Runnable rearm = () -> {
-        if (wantBackground) startListening();
+        if (wantBackground && backgroundListeningEnabled(this)) startListening();
     };
+
+    /** Beta5: is background (panel-minimized) listening allowed? */
+    public static boolean backgroundListeningEnabled(Context ctx) {
+        return ctx.getSharedPreferences("musse", MODE_PRIVATE)
+                .getBoolean(PREF_BACKGROUND_LISTENING, true);
+    }
 
     /** Start (or poke) the service. Must be called while panel is foreground. */
     public static void start(Context ctx) {
+        if (!backgroundListeningEnabled(ctx)) return; // Beta5 toggle off
         Intent i = new Intent(ctx, WakeService.class).setAction(ACTION_START);
         try {
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
@@ -75,6 +88,20 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     }
 
     public static void command(Context ctx, String action) {
+        // Beta8: DISABLE/STOP must never startForegroundService just to
+        // kill the service -- that flashed the compact pill for ~1s
+        // while toggled off. Stopping is stopService only, always,
+        // regardless of the (possibly stale) running flag.
+        if (ACTION_DISABLE.equals(action) || ACTION_STOP.equals(action)) {
+            stop(ctx);
+            return;
+        }
+        // Never (re)start background listening while toggled off.
+        if (ACTION_BACKGROUND.equals(action)
+                && !backgroundListeningEnabled(ctx)) {
+            stop(ctx);
+            return;
+        }
         if (!running && !ACTION_BACKGROUND.equals(action)) return;
         Intent i = new Intent(ctx, WakeService.class).setAction(action);
         try {
@@ -102,7 +129,9 @@ public class WakeService extends Service implements VoiceEngine.Listener {
         alert.setSound(null, null);
         nm.createNotificationChannel(alert);
         try {
-            Notification n = listenNotification("Listening for \u201cHey, " + MuseName.get(this) + "\u201d in the background");
+            Notification n = listenNotification(backgroundListeningEnabled(this)
+                    ? "Listening for \u201cHey, " + MuseName.get(this) + "\u201d in the background"
+                    : "Background listening is off");
             if (Build.VERSION.SDK_INT >= 30) {
                 startForeground(NOTIF_LISTEN, n,
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
@@ -123,6 +152,21 @@ public class WakeService extends Service implements VoiceEngine.Listener {
         if (ACTION_STOP.equals(action)) {
             SharedPreferences prefs = getSharedPreferences("musse", MODE_PRIVATE);
             prefs.edit().putInt("voiceMode", VoiceEngine.MODE_OFF).apply();
+            wantBackground = false;
+            ui.removeCallbacks(rearm);
+            releaseWakeLock();
+            if (engine != null) engine.shutdown();
+            running = false;
+            stopForeground(true);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_DISABLE.equals(action)
+                || !backgroundListeningEnabled(this)) {
+            // Beta5 toggle off (incl. sticky restart with a null intent
+            // after process death): stop cleanly, drop the notification,
+            // and do NOT touch the panel wake-word preference. Panel-open
+            // wake listening is MainActivity's own VoiceEngine.
             wantBackground = false;
             ui.removeCallbacks(rearm);
             releaseWakeLock();
@@ -154,6 +198,7 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     }
 
     private void startListening() {
+        if (!backgroundListeningEnabled(this)) return; // Beta5 toggle off
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             updateNotification("Mic permission needed \u2014 open Muse Quest and tap Wake");
@@ -215,6 +260,18 @@ public class WakeService extends Service implements VoiceEngine.Listener {
     }
 
     private void bringPanelForward(boolean camera) {
+        // Beta8: a wake hit already in flight when the toggle went
+        // off must not pop the panel / start a call.
+        if (!backgroundListeningEnabled(this)) {
+            wantBackground = false;
+            ui.removeCallbacks(rearm);
+            releaseWakeLock();
+            if (engine != null) engine.setMode(VoiceEngine.MODE_OFF);
+            running = false;
+            stopForeground(true);
+            stopSelf();
+            return;
+        }
         wantBackground = false;
         ui.removeCallbacks(rearm);
         releaseWakeLock();
@@ -254,8 +311,9 @@ public class WakeService extends Service implements VoiceEngine.Listener {
         // If the panel never came forward (launch blocked / ignored),
         // resume background listening instead of going deaf. MainActivity
         // onResume sends ACTION_FOREGROUND, which cancels this.
-        wantBackground = true;
-        ui.postDelayed(rearm, REARM_MS);
+        // Beta5: only re-arm if background listening is still allowed.
+        wantBackground = backgroundListeningEnabled(this);
+        if (wantBackground) ui.postDelayed(rearm, REARM_MS);
     }
 
     @Override public void onDestroy() {
@@ -288,7 +346,7 @@ public class WakeService extends Service implements VoiceEngine.Listener {
         // Mic may be momentarily taken by another app / Horizon. Retry a
         // few times while background listening is wanted, then stay alive
         // (notification explains) rather than crash-looping.
-        if (!wantBackground) return;
+        if (!wantBackground || !backgroundListeningEnabled(this)) return;
         if (errorRetries < 5) {
             errorRetries++;
             ui.postDelayed(() -> { if (wantBackground) startListening(); }, 8000);
