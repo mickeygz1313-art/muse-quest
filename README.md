@@ -59,6 +59,10 @@ license is kept in [LICENSE](LICENSE) (© 2026 Z).
 - **Mute** button right of the Call/Hang up button in both views (~1/8 width, red when muted): mutes
   your mic during a call without hanging up (red **Unmute** +
   "Muted" presence state while muted; resets on hangup).
+- **1.2 Beta 3** (prerelease): Same as 1.2 Beta 2, with a
+  higher versionCode so the beta channel offers it again
+  (1.1.2 stable had a higher code than Beta 2 and hid it).
+  versionCode: 55
 - **1.2 Beta 2** (prerelease): New hand-drawn app logo, plus
   everything from 1.2 Beta 1. versionCode: 53
 - **1.2 Beta 1** (prerelease): **Wake phrase opens** setting

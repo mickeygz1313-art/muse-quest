@@ -328,7 +328,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 2");
+        title.setText("Muse Quest 1.2 Beta 3");
         title.setTextColor(FG);
         title.setTextSize(24);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -337,7 +337,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 2");
+        beta.setText("Muse Quest 1.2 Beta 3");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -1032,7 +1032,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleBox.setBackground(rounded(SURFACE_2, 28, STROKE));
         titleBox.setPadding(dp(14), dp(6), dp(14), dp(6));
         TextView title = new TextView(this);
-        title.setText("Muse Quest 1.2 Beta 2");
+        title.setText("Muse Quest 1.2 Beta 3");
         title.setTextColor(FG);
         title.setTextSize(26);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -1041,7 +1041,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         titleViews.add(title);
         titleBox.addView(title);
         TextView beta = new TextView(this);
-        beta.setText("Muse Quest 1.2 Beta 2");
+        beta.setText("Muse Quest 1.2 Beta 3");
         beta.setTextColor(MUTED);
         beta.setTextSize(13);
         beta.setSingleLine(true);
@@ -2069,7 +2069,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             : Color.argb(90, 0x80, 0x8C, 0x9A)));
             card.setElevation(dp(6));
             TextView t = new TextView(this);
-            t.setText("Muse Quest 1.2 Beta 2");
+            t.setText("Muse Quest 1.2 Beta 3");
             t.setTextSize(15);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -5495,6 +5495,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         if (tag.equals("1.1.1")) return 51;
         if (tag.equals("1.2-beta1")) return 52;
         if (tag.equals("1.2-beta2")) return 53;
+        if (tag.equals("1.2-beta3")) return 55;
         java.util.regex.Matcher b = java.util.regex.Pattern
                 .compile("1\\.1-beta(\\d+)").matcher(tag);
         if (b.matches()) return 32 + Long.parseLong(b.group(1));
