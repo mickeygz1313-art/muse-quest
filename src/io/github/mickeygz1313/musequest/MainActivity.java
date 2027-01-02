@@ -790,9 +790,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     ed.apply();
                     refreshQuickPrompts();
                     showBubble("Quick prompts saved.", 3500);
-                    showSettingsMenu();
+                    refreshSettings();
                 },
-                "Back", () -> showSettingsMenu(), true);
+                "Back", () -> refreshSettings(), true);
     }
 
     /** Beta9 accent palette. Applied before UI build; changing it
@@ -937,7 +937,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     });
         }
         showGlassSheet("Accent color", null, body,
-                null, null, "Back", () -> showSettingsMenu(), true);
+                null, null, "Back", () -> refreshSettings(), true);
     }
 
     private void addWeighted(LinearLayout row, View child) {
@@ -1643,9 +1643,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                 "Save", () -> {
                     applyMuseName(input.getText().toString(),
                             pron.getText().toString());
-                    showSettingsMenu();
+                    refreshSettings();
                 },
-                "Back", () -> showSettingsMenu(), true);
+                "Back", () -> refreshSettings(), true);
     }
 
     private void applyMuseName(String raw, String pronunciation) {
@@ -1697,9 +1697,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                             input.getText().toString());
                     applyMuseName(museName(),
                             MuseName.pronunciation(this));
-                    showSettingsMenu();
+                    refreshSettings();
                 },
-                "Back", () -> showSettingsMenu(), true);
+                "Back", () -> refreshSettings(), true);
     }
 
     /** Beta11 appearance picker: two preview cards, glass sheet.
@@ -1716,7 +1716,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
             else showSettingsMenu();
         }));
         showGlassSheet("Appearance", "Pick how Muse Quest looks.", body,
-                null, null, "Back", () -> showSettingsMenu(), true);
+                null, null, "Back", () -> refreshSettings(), true);
     }
 
     private void refreshClockBattery() {
@@ -1782,7 +1782,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         LinearLayout body = glassBody();
         body.addView(wakeTestHeard);
         showGlassSheet("Test wake word", null, body,
-                "Done", () -> showSettingsMenu(), null, null, true);
+                "Done", () -> refreshSettings(), null, null, true);
         glassOnClose = () -> testingWake = false;
         chooseVoiceMode(VoiceEngine.MODE_WAKE);
         ui.postDelayed(() -> {
@@ -2298,6 +2298,27 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                         prefs.edit().putBoolean("wakeOnLaunch", next).apply();
                         showOnboarding(4);
                     });
+            // Beta6 (Mickey): important wake settings in
+            // onboarding. Beta channel and quick prompts stay
+            // Settings-only / out of onboarding, as before.
+            glassToggle(body, "Background listening",
+                    "Keep listening for \u201cHey, " + museName()
+                            + "\u201d when this panel is minimized",
+                    WakeService.backgroundListeningEnabled(this), next -> {
+                        prefs.edit().putBoolean(
+                                WakeService.PREF_BACKGROUND_LISTENING,
+                                next).apply();
+                        if (!next) WakeService.stop(this);
+                        showOnboarding(4);
+                    });
+            glassToggle(body, "Wake phrase opens straight into call",
+                    "Off: background \u201cHey, " + museName()
+                            + "\u201d opens the panel only",
+                    wakeOpensCall(), next -> {
+                        prefs.edit().putBoolean("wakeOpensCall", next)
+                                .apply();
+                        showOnboarding(4);
+                    });
             glassToggle(body, "Auto hang-up watchdog",
                     "Force-end a call that stays stuck 5 seconds "
                             + "after hang-up",
@@ -2339,6 +2360,12 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     + prefs.getString("accent", "Blue")
                     + "\nWake on launch: "
                     + (prefs.getBoolean("wakeOnLaunch", true) ? "On" : "Off")
+                    + "\nBackground listening: "
+                    + (WakeService.backgroundListeningEnabled(this)
+                            ? "On" : "Off")
+                    + "\nWake phrase opens: "
+                    + (wakeOpensCall() ? "Straight into call"
+                            : "Panel only")
                     + "\nAuto hang-up watchdog: "
                     + (hangupWatchdogEnabled() ? "On" : "Off"),
                     16, MUTED, false));
@@ -2458,15 +2485,15 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         glassRow(body, "Panel only",
                 !wakeOpensCall() ? "\u2713" : null, () -> {
                     prefs.edit().putBoolean("wakeOpensCall", false).apply();
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         glassRow(body, "Straight into call",
                 wakeOpensCall() ? "\u2713" : null, () -> {
                     prefs.edit().putBoolean("wakeOpensCall", true).apply();
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         showGlassSheet("Wake phrase opens", null, body,
-                null, null, "Back", () -> showSettingsMenu(), true);
+                null, null, "Back", () -> refreshSettings(), true);
     }
     private String panelSizePreset() {
         return prefs.getString("panelSizePreset", "Medium");
@@ -2482,11 +2509,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     () -> {
                         prefs.edit().putString("panelSizePreset", name).apply();
                         applyPanelSizePreset(name);
-                        showSettingsMenu();
+                        refreshSettings();
                     });
         }
         showGlassSheet("Panel size", null, body,
-                null, null, "Back", () -> showSettingsMenu(), true);
+                null, null, "Back", () -> refreshSettings(), true);
     }
     /** 1.2 Beta1, restored Beta6: ask Horizon for the preset panel
      *  size, then hand geometry back to Horizon (MATCH_PARENT) so
@@ -2586,41 +2613,70 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         }
     }
 
+    // Beta6 (Mickey): Settings as expandable categories, like
+    // phone settings. Tap a category for its sub-settings; Back
+    // returns to the category list. No settings lost, defaults
+    // unchanged; beta channel + quick prompts stay Settings-only.
+    private String settingsCategory = null;
+    private void refreshSettings() {
+        if (settingsCategory != null) showSettingsCategory(settingsCategory);
+        else showSettingsMenu();
+    }
     private void showSettingsMenu() {
+        settingsCategory = null;
+        LinearLayout body = glassBody();
+        glassRow(body, "Your Muse", museName(),
+                () -> showSettingsCategory("Your Muse"));
+        glassRow(body, "Wake phrase",
+                wakeOpensCall() ? "Straight into call" : "Panel only",
+                () -> showSettingsCategory("Wake phrase"));
+        glassRow(body, "Panel", panelSizePreset(),
+                () -> showSettingsCategory("Panel"));
+        glassRow(body, "Calls", null,
+                () -> showSettingsCategory("Calls"));
+        glassRow(body, "Updates",
+                (betaChannelEnabled() ? "Beta" : "Stable") + " channel",
+                () -> showSettingsCategory("Updates"));
+        glassRow(body, "About", currentVersionName(),
+                () -> showSettingsCategory("About"));
+        showGlassSheet("Settings",
+                "Muse Quest " + currentVersionName() + " \u2022 "
+                        + (betaChannelEnabled() ? "Beta" : "Stable")
+                        + " channel",
+                body, "Close", null, null, null, true);
+    }
+    private void showSettingsCategory(String category) {
+        settingsCategory = category;
         boolean wakeOn = voice.getMode() == VoiceEngine.MODE_WAKE
                 || prefs.getInt("voiceMode", VoiceEngine.MODE_OFF)
                         == VoiceEngine.MODE_WAKE;
         LinearLayout body = glassBody();
-
-        glassSection(body, "Updates");
-        glassRow(body, "Check for updates",
-                (betaChannelEnabled() ? "Beta" : "Stable") + " channel",
-                () -> { closeGlassSheet(); checkForUpdates(); });
-        glassToggle(body, "Beta channel",
-                "Get beta prereleases in the updater",
-                betaChannelEnabled(), next -> {
-                    prefs.edit().putBoolean("betaChannel", next).apply();
-                    showBubble("Beta channel " + (next ? "on" : "off")
-                            + ". Nothing downloads until you tap Update.",
-                            6000);
-                    showSettingsMenu();
-                });
-
-        glassSection(body, "Your Muse");
+        if ("Your Muse".equals(category)) {
         glassRow(body, "Muse name", museName(),
                 () -> showMuseNameDialog(false));
         String pron = MuseName.pronunciation(this);
         glassRow(body, "Wake pronunciation",
                 pron.isEmpty() ? "(uses name)" : pron,
                 () -> showPronunciationDialog());
+        // 1.2 Beta6 easter egg: only visible when named Suds.
+        if ("suds".equalsIgnoreCase(museName().trim())) {
+            glassToggle(body, "Suds mode",
+                    "A little bull terrier in the corner",
+                    prefs.getBoolean("sudsMode", false), next -> {
+                        prefs.edit().putBoolean("sudsMode", next).apply();
+                        refreshSudsMode();
+                        refreshSettings();
+                    });
+        }
+        } else if ("Wake phrase".equals(category)) {
         glassToggle(body, "Wake word (Hey, " + museName() + ")",
                 "Listen for the wake phrase",
-                wakeOn, next -> { cycleVoiceMode(); showSettingsMenu(); });
+                wakeOn, next -> { cycleVoiceMode(); refreshSettings(); });
         glassToggle(body, "Wake listening on launch", null,
                 prefs.getBoolean("wakeOnLaunch", true), next -> {
                     prefs.edit().putBoolean("wakeOnLaunch", next).apply();
                     if (next) chooseVoiceMode(VoiceEngine.MODE_WAKE);
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         // Beta5 (Mickey): turn off background listening. Default ON
         // (current behavior). OFF stops WakeService cleanly; the wake
@@ -2655,7 +2711,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     } else {
                         showBubble("Background listening on.", 4000);
                     }
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         glassRow(body, "Test wake word", null,
                 () -> showWakeTestDialog());
@@ -2663,35 +2719,7 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         glassRow(body, "Wake phrase opens",
                 wakeOpensCall() ? "Straight into call" : "Panel only",
                 () -> showWakeOpensDialog());
-        // 1.2 Beta6 easter egg: only visible when named Suds.
-        if ("suds".equalsIgnoreCase(museName().trim())) {
-            glassToggle(body, "Suds mode",
-                    "A little bull terrier in the corner",
-                    prefs.getBoolean("sudsMode", false), next -> {
-                        prefs.edit().putBoolean("sudsMode", next).apply();
-                        refreshSudsMode();
-                        showSettingsMenu();
-                    });
-        }
-
-        glassSection(body, "Calls");
-        glassToggle(body, "Auto hang-up watchdog",
-                "Force-end a call stuck 5 seconds after hang-up",
-                hangupWatchdogEnabled(), next -> {
-                    prefs.edit().putBoolean("hangupWatchdog", next).apply();
-                    showBubble("Auto hang-up watchdog "
-                            + (next ? "on" : "off"), 4000);
-                    showSettingsMenu();
-                });
-        glassToggle(body, "Auto-send dictation",
-                "Send dictated text after 2 seconds",
-                prefs.getBoolean("autoSend", true), next -> {
-                    prefs.edit().putBoolean("autoSend", next).apply();
-                    refreshAutoSendButtons();
-                    showSettingsMenu();
-                });
-
-        glassSection(body, "Appearance");
+        } else if ("Panel".equals(category)) {
         glassRow(body, "Appearance",
                 prefs.getString("appearance", "Dark"),
                 () -> showAppearanceDialog(false));
@@ -2702,23 +2730,54 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                     prefs.edit().putBoolean("showClockBattery", next)
                             .apply();
                     refreshClockBattery();
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         glassRow(body, "Panel size", panelSizePreset(),
                 () -> showPanelSizeDialog());
-
-        // Quick prompts: hidden feature, Settings only (Mickey).
-        glassSection(body, "More");
         glassToggle(body, "Quick prompts",
                 "One-tap prompt buttons in the panel",
                 quickPromptsEnabled(), next -> {
                     prefs.edit().putBoolean("quickPromptsEnabled", next)
                             .apply();
                     refreshQuickPrompts();
-                    showSettingsMenu();
+                    refreshSettings();
                 });
         glassRow(body, "Edit quick prompts", null,
                 () -> showQuickPromptDialog());
+        } else if ("Calls".equals(category)) {
+        glassToggle(body, "Auto hang-up watchdog",
+                "Force-end a call stuck 5 seconds after hang-up",
+                hangupWatchdogEnabled(), next -> {
+                    prefs.edit().putBoolean("hangupWatchdog", next).apply();
+                    showBubble("Auto hang-up watchdog "
+                            + (next ? "on" : "off"), 4000);
+                    refreshSettings();
+                });
+        glassToggle(body, "Auto-send dictation",
+                "Send dictated text after 2 seconds",
+                prefs.getBoolean("autoSend", true), next -> {
+                    prefs.edit().putBoolean("autoSend", next).apply();
+                    refreshAutoSendButtons();
+                    refreshSettings();
+                });
+        } else if ("Updates".equals(category)) {
+        glassRow(body, "Check for updates",
+                (betaChannelEnabled() ? "Beta" : "Stable") + " channel",
+                () -> { closeGlassSheet(); checkForUpdates(); });
+        glassToggle(body, "Beta channel",
+                "Get beta prereleases in the updater",
+                betaChannelEnabled(), next -> {
+                    prefs.edit().putBoolean("betaChannel", next).apply();
+                    showBubble("Beta channel " + (next ? "on" : "off")
+                            + ". Nothing downloads until you tap Update.",
+                            6000);
+                    refreshSettings();
+                });
+        } else { // About
+            body.addView(glassText("Muse Quest "
+                    + currentVersionName() + " \u2022 "
+                    + (betaChannelEnabled() ? "Beta" : "Stable")
+                    + " channel", 17, FG, false));
         glassRow(body, "Open muse.ai in browser", null,
                 () -> { closeGlassSheet(); openInBrowser(); });
         // Beta12 (Mickey): replay onboarding for testing; keeps
@@ -2728,12 +2787,9 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
         // Beta13 (Mickey): replay just the button tour.
         glassRow(body, "Take the tour", "What each button does",
                 () -> { closeGlassSheet(); startTour(); });
-
-        showGlassSheet("Settings",
-                "Muse Quest " + currentVersionName() + " \u2022 "
-                        + (betaChannelEnabled() ? "Beta" : "Stable")
-                        + " channel",
-                body, "Close", null, null, null, true);
+        }
+        showGlassSheet(category, "Settings", body,
+                "Close", null, "Back", () -> showSettingsMenu(), true);
     }
     private void showSubtitle(String text) {
         showStatus(speakerLabel(), text);
