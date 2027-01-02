@@ -2138,6 +2138,14 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     // Same glass UI as the app. Quick prompts are deliberately NOT
     // mentioned here (Mickey: hidden feature, Settings only).
     private void maybeShowOnboarding() {
+        // Beta6 default change migration: anyone who already
+        // finished onboarding (or is an upgrader) and never
+        // saved a wake-opens choice keeps Panel only.
+        if (!prefs.contains("wakeOpensCall")
+                && (prefs.getBoolean("onboardingDone", false)
+                        || MuseName.isSet(this))) {
+            prefs.edit().putBoolean("wakeOpensCall", false).apply();
+        }
         // Beta12 (Mickey): Settings "Run onboarding again" replays
         // the full flow for testing without clearing data/sign-in.
         if (prefs.getBoolean("onboardingReplay", false)) {
@@ -2312,8 +2320,8 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
                         showOnboarding(4);
                     });
             glassToggle(body, "Wake phrase opens straight into call",
-                    "Off: background \u201cHey, " + museName()
-                            + "\u201d opens the panel only",
+                    "On by default. Off: background \u201cHey, "
+                            + museName() + "\u201d opens the panel only",
                     wakeOpensCall(), next -> {
                         prefs.edit().putBoolean("wakeOpensCall", next)
                                 .apply();
@@ -2475,7 +2483,11 @@ public class MainActivity extends Activity implements VoiceEngine.Listener {
     /** Beta17: glass Settings panel (see framework above). */
     // ---- 1.2 Beta1 helpers ----
     private boolean wakeOpensCall() {
-        return prefs.getBoolean("wakeOpensCall", false);
+        // Beta6 (Mickey): fresh-install default is Straight into
+        // call. Existing users keep their saved choice; users
+        // who never chose get the old Panel-only default pinned
+        // by the migration in maybeShowOnboarding.
+        return prefs.getBoolean("wakeOpensCall", true);
     }
     private void showWakeOpensDialog() {
         LinearLayout body = glassBody();
